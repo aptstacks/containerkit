@@ -1,6 +1,7 @@
 package containerkit
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/moby/moby/api/types/network"
@@ -128,7 +129,7 @@ func ContainerSpecFromSwarm(spec swarm.ServiceSpec) *ContainerSpec {
 	s.entrypoint, s.command = cs.Command, cs.Args
 	s.hostname, s.workDir, s.user, s.stopSignal = cs.Hostname, cs.Dir, cs.User, cs.StopSignal
 	s.tty, s.stdinOpen, s.readOnly = cs.TTY, cs.OpenStdin, cs.ReadOnly
-	s.capAdd, s.capDrop = cs.CapabilityAdd, cs.CapabilityDrop
+	s.capAdd, s.capDrop = slices.Clone(cs.CapabilityAdd), slices.Clone(cs.CapabilityDrop)
 	s.stopTimeout = cs.StopGracePeriod
 	if cs.Init != nil {
 		s.init = *cs.Init

@@ -216,7 +216,7 @@ func ContainerSpecFromEngine(name string, cfg *container.Config, host *container
 	published := map[network.Port]bool{}
 	if host != nil {
 		s.autoRemove, s.privileged, s.readOnly = host.AutoRemove, host.Privileged, host.ReadonlyRootfs
-		s.capAdd, s.capDrop, s.extraHosts = host.CapAdd, host.CapDrop, host.ExtraHosts
+		s.capAdd, s.capDrop, s.extraHosts = slices.Clone(host.CapAdd), slices.Clone(host.CapDrop), host.ExtraHosts
 		if host.Init != nil {
 			s.init = *host.Init
 		}
