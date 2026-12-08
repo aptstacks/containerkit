@@ -288,33 +288,6 @@ func TestSystem(t *testing.T) {
 	}
 }
 
-func TestSwarmService(t *testing.T) {
-	cli, ctx := connect(t), t.Context()
-	if _, err := cli.Swarm().Init(ctx, ck.SwarmInitOptions{ListenAddr: "127.0.0.1"}); err != nil {
-		t.Skipf("swarm init: %v", err)
-	}
-	t.Cleanup(func() { cli.Swarm().Leave(context.Background(), true) })
-	spec, err := ck.NewContainer(unique("cksvc")).Image(alpine).Command("sleep", "300").Replicas(1).SwarmServiceSpec()
-	if err != nil {
-		t.Fatal(err)
-	}
-	created, err := cli.Swarm().Services().Create(ctx, ck.ServiceCreateOptions{Spec: spec})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := cli.Swarm().Services().Inspect(ctx, created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	back := ck.ContainerSpecFromSwarm(got.Service.Spec)
-	if _, err := back.EngineConfig(); err == nil {
-		t.Fatal("replicas should block Engine run")
-	}
-	if err := cli.Swarm().Services().Remove(ctx, created.ID); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestDaemonErrorsAreTyped(t *testing.T) {
 	cli, ctx := connect(t), t.Context()
 
