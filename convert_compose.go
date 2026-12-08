@@ -42,20 +42,20 @@ func (s *ContainerSpec) ServiceConfig(workingDir string) (types.ServiceConfig, e
 
 	svc := types.ServiceConfig{
 		Name:     s.name,
-		Profiles: s.profiles,
+		Profiles: slices.Clone(s.profiles),
 		Restart:  string(s.restart),
 	}
 	c := &svc.ContainerSpec
 	c.Image = s.image
-	c.Command = s.command
-	c.Entrypoint = s.entrypoint
+	c.Command = slices.Clone(s.command)
+	c.Entrypoint = slices.Clone(s.entrypoint)
 	c.WorkingDir = s.workDir
 	c.User = s.user
 	c.Hostname = s.hostname
 	c.Privileged = s.privileged
 	c.ReadOnly = s.readOnly
-	c.CapAdd = s.capAdd
-	c.CapDrop = s.capDrop
+	c.CapAdd = slices.Clone(s.capAdd)
+	c.CapDrop = slices.Clone(s.capDrop)
 	c.ExtraHosts = hostsList(s.extraHosts)
 	c.StopSignal = s.stopSignal
 	c.Platform = s.platform
@@ -102,7 +102,7 @@ func (s *ContainerSpec) ServiceConfig(workingDir string) (types.ServiceConfig, e
 		for _, n := range s.networks {
 			var cfg *types.ServiceNetworkConfig
 			if len(n.aliases) > 0 {
-				cfg = &types.ServiceNetworkConfig{Aliases: n.aliases}
+				cfg = &types.ServiceNetworkConfig{Aliases: slices.Clone(n.aliases)}
 			}
 			c.Networks[n.name] = cfg
 		}
@@ -225,18 +225,22 @@ func ContainerSpecFromService(svc types.ServiceConfig) *ContainerSpec {
 	w := svc.WorkloadSpec
 	s.tty, s.stdinOpen = w.Tty, w.StdinOpen
 	for _, p := range w.Ports {
-		hp, _ := strconv.Atoi(p.Published)
+		hp, okHost := parseHostPort(p.Published)
+		cp, okTarget := fitPort(p.Target)
+		if !okHost || !okTarget {
+			continue // ranges have no spec equivalent
+		}
 		proto := Protocol(p.Protocol)
 		if proto == "" {
 			proto = TCP
 		}
-		s.ports = append(s.ports, portSpec{host: uint16(hp), container: uint16(p.Target), proto: proto, hostIP: p.HostIP})
+		s.ports = append(s.ports, portSpec{host: hp, container: cp, proto: proto, hostIP: p.HostIP})
 	}
 	for _, e := range w.Expose {
 		num, proto, _ := strings.Cut(e, "/")
-		n, err := strconv.Atoi(num)
+		n, err := strconv.ParseUint(num, 10, 16)
 		if err != nil {
-			continue // ranges have no spec equivalent
+			continue // ranges and out-of-range numbers have no spec equivalent
 		}
 		if proto == "" {
 			proto = string(TCP)

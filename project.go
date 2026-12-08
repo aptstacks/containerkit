@@ -3,12 +3,13 @@ package containerkit
 import (
 	"context"
 	"fmt"
-	"github.com/compose-spec/compose-go/v2/loader"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/compose-spec/compose-go/v2/types"
 )
 
@@ -70,7 +71,7 @@ func (p *Project) NamedVolume(name, driver string, driverOpts map[string]string)
 	if p.volumes == nil {
 		p.volumes = map[string]types.VolumeConfig{}
 	}
-	p.volumes[name] = types.VolumeConfig{Driver: driver, DriverOpts: driverOpts}
+	p.volumes[name] = types.VolumeConfig{Driver: driver, DriverOpts: maps.Clone(driverOpts)}
 	return p
 }
 

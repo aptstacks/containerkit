@@ -53,13 +53,13 @@ func (s *ContainerSpec) engineParts() (EngineConfig, error) {
 	var errs errList
 	cfg := &container.Config{
 		Image:      s.image,
-		Cmd:        s.command,
-		Entrypoint: s.entrypoint,
+		Cmd:        slices.Clone(s.command),
+		Entrypoint: slices.Clone(s.entrypoint),
 		Env:        s.envList(),
 		WorkingDir: s.workDir,
 		User:       s.user,
 		Hostname:   s.hostname,
-		Labels:     s.labels,
+		Labels:     maps.Clone(s.labels),
 		Tty:        s.tty,
 		OpenStdin:  s.stdinOpen,
 		StopSignal: s.stopSignal,
@@ -68,9 +68,9 @@ func (s *ContainerSpec) engineParts() (EngineConfig, error) {
 		AutoRemove:     s.autoRemove,
 		Privileged:     s.privileged,
 		ReadonlyRootfs: s.readOnly,
-		CapAdd:         s.capAdd,
-		CapDrop:        s.capDrop,
-		ExtraHosts:     s.extraHosts,
+		CapAdd:         slices.Clone(s.capAdd),
+		CapDrop:        slices.Clone(s.capDrop),
+		ExtraHosts:     slices.Clone(s.extraHosts),
 	}
 	if s.init {
 		t := true
@@ -158,7 +158,7 @@ func (s *ContainerSpec) engineParts() (EngineConfig, error) {
 		host.NetworkMode = container.NetworkMode(s.networks[0].name)
 		netCfg = &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{}}
 		for _, n := range s.networks {
-			netCfg.EndpointsConfig[n.name] = &network.EndpointSettings{Aliases: n.aliases}
+			netCfg.EndpointsConfig[n.name] = &network.EndpointSettings{Aliases: slices.Clone(n.aliases)}
 		}
 	}
 
@@ -197,8 +197,8 @@ func ContainerSpecFromEngine(name string, cfg *container.Config, host *container
 		if cfg.Image != "" {
 			s.Image(cfg.Image)
 		}
-		s.command = cfg.Cmd
-		s.entrypoint = cfg.Entrypoint
+		s.command = slices.Clone(cfg.Cmd)
+		s.entrypoint = slices.Clone(cfg.Entrypoint)
 		for _, kv := range cfg.Env {
 			k, v, _ := strings.Cut(kv, "=")
 			s.Env(k, v)
@@ -216,7 +216,7 @@ func ContainerSpecFromEngine(name string, cfg *container.Config, host *container
 	published := map[network.Port]bool{}
 	if host != nil {
 		s.autoRemove, s.privileged, s.readOnly = host.AutoRemove, host.Privileged, host.ReadonlyRootfs
-		s.capAdd, s.capDrop, s.extraHosts = slices.Clone(host.CapAdd), slices.Clone(host.CapDrop), host.ExtraHosts
+		s.capAdd, s.capDrop, s.extraHosts = slices.Clone(host.CapAdd), slices.Clone(host.CapDrop), slices.Clone(host.ExtraHosts)
 		if host.Init != nil {
 			s.init = *host.Init
 		}
@@ -230,8 +230,11 @@ func ContainerSpecFromEngine(name string, cfg *container.Config, host *container
 		for port, binds := range host.PortBindings {
 			published[port] = true
 			for _, b := range binds {
-				hp, _ := strconv.Atoi(b.HostPort)
-				p := portSpec{host: uint16(hp), container: port.Num(), proto: Protocol(port.Proto())}
+				hp, ok := parseHostPort(b.HostPort)
+				if !ok {
+					continue // ranges have no spec equivalent
+				}
+				p := portSpec{host: hp, container: port.Num(), proto: Protocol(port.Proto())}
 				if b.HostIP.IsValid() && !b.HostIP.IsUnspecified() {
 					p.hostIP = b.HostIP.String()
 				}

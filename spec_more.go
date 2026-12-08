@@ -1,6 +1,7 @@
 package containerkit
 
 import (
+	"maps"
 	"slices"
 	"strings"
 )
@@ -229,7 +230,7 @@ func (s *ContainerSpec) GroupAdd(groups ...string) *ContainerSpec {
 // options. opts may be nil.
 func (s *ContainerSpec) Logging(driver string, opts map[string]string) *ContainerSpec {
 	s.x.logDriver = driver
-	s.x.logOptions = opts
+	s.x.logOptions = maps.Clone(opts)
 	return s
 }
 
@@ -433,7 +434,7 @@ func (s *ContainerSpec) GPUs(count int) *ContainerSpec {
 // DeviceRequest("nvidia", 0, []string{"GPU-3a23c669"}, "gpu", "utility").
 // A count of -1 requests all.
 func (s *ContainerSpec) DeviceRequest(driver string, count int, ids []string, capabilities ...string) *ContainerSpec {
-	s.x.gpus = append(s.x.gpus, gpuRequest{driver: driver, count: count, ids: slices.Clone(ids), caps: capabilities})
+	s.x.gpus = append(s.x.gpus, gpuRequest{driver: driver, count: count, ids: slices.Clone(ids), caps: slices.Clone(capabilities)})
 	return s
 }
 
@@ -608,20 +609,20 @@ func (s *ContainerSpec) UseAPISocket() *ContainerSpec {
 // PostStart runs command inside the container after it starts. Compose
 // only.
 func (s *ContainerSpec) PostStart(user string, command ...string) *ContainerSpec {
-	s.x.postStart = append(s.x.postStart, hook{command: command, user: user})
+	s.x.postStart = append(s.x.postStart, hook{command: slices.Clone(command), user: user})
 	return s
 }
 
 // PreStop runs command inside the container before it stops. Compose only.
 func (s *ContainerSpec) PreStop(user string, command ...string) *ContainerSpec {
-	s.x.preStop = append(s.x.preStop, hook{command: command, user: user})
+	s.x.preStop = append(s.x.preStop, hook{command: slices.Clone(command), user: user})
 	return s
 }
 
 // Watch adds a Compose watch rule: when path changes, do action, syncing to
 // target for sync actions. Compose only.
 func (s *ContainerSpec) Watch(path string, action WatchAction, target string, ignore ...string) *ContainerSpec {
-	s.x.watch = append(s.x.watch, watchRule{path: path, action: string(action), target: target, ignore: ignore})
+	s.x.watch = append(s.x.watch, watchRule{path: path, action: string(action), target: target, ignore: slices.Clone(ignore)})
 	return s
 }
 

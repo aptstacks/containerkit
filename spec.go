@@ -410,6 +410,7 @@ func (s *ContainerSpec) Healthcheck(h HealthCheck) *ContainerSpec {
 		s.errs = append(s.errs, err)
 		return s
 	}
+	h.Cmd = slices.Clone(h.Cmd)
 	s.health = &h
 	return s
 }

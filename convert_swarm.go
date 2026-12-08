@@ -1,6 +1,7 @@
 package containerkit
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -50,23 +51,23 @@ func (s *ContainerSpec) SwarmServiceSpec() (swarm.ServiceSpec, error) {
 	}
 	cs := &swarm.ContainerSpec{
 		Image:           s.image,
-		Labels:          s.labels,
-		Command:         s.entrypoint,
-		Args:            s.command,
+		Labels:          maps.Clone(s.labels),
+		Command:         slices.Clone(s.entrypoint),
+		Args:            slices.Clone(s.command),
 		Hostname:        s.hostname,
 		Env:             s.envList(),
 		Dir:             s.workDir,
 		User:            s.user,
 		StopSignal:      s.stopSignal,
-		StopGracePeriod: s.stopTimeout,
+		StopGracePeriod: clonePtr(s.stopTimeout),
 		TTY:             s.tty,
 		OpenStdin:       s.stdinOpen,
 		ReadOnly:        s.readOnly,
 		Mounts:          eng.HostConfig.Mounts,
 		Healthcheck:     eng.Config.Healthcheck,
 		Hosts:           swarmHosts(s.extraHosts),
-		CapabilityAdd:   s.capAdd,
-		CapabilityDrop:  s.capDrop,
+		CapabilityAdd:   slices.Clone(s.capAdd),
+		CapabilityDrop:  slices.Clone(s.capDrop),
 	}
 	if s.init {
 		t := true
@@ -94,7 +95,7 @@ func (s *ContainerSpec) SwarmServiceSpec() (swarm.ServiceSpec, error) {
 		spec.TaskTemplate.Placement = &swarm.Placement{Platforms: []swarm.Platform{{OS: os, Architecture: arch}}}
 	}
 	for _, n := range s.networks {
-		spec.TaskTemplate.Networks = append(spec.TaskTemplate.Networks, swarm.NetworkAttachmentConfig{Target: n.name, Aliases: n.aliases})
+		spec.TaskTemplate.Networks = append(spec.TaskTemplate.Networks, swarm.NetworkAttachmentConfig{Target: n.name, Aliases: slices.Clone(n.aliases)})
 	}
 	if s.replicas != nil {
 		n := uint64(*s.replicas)
@@ -126,11 +127,11 @@ func ContainerSpecFromSwarm(spec swarm.ServiceSpec) *ContainerSpec {
 	if cs.Image != "" {
 		s.Image(cs.Image)
 	}
-	s.entrypoint, s.command = cs.Command, cs.Args
+	s.entrypoint, s.command = slices.Clone(cs.Command), slices.Clone(cs.Args)
 	s.hostname, s.workDir, s.user, s.stopSignal = cs.Hostname, cs.Dir, cs.User, cs.StopSignal
 	s.tty, s.stdinOpen, s.readOnly = cs.TTY, cs.OpenStdin, cs.ReadOnly
 	s.capAdd, s.capDrop = slices.Clone(cs.CapabilityAdd), slices.Clone(cs.CapabilityDrop)
-	s.stopTimeout = cs.StopGracePeriod
+	s.stopTimeout = clonePtr(cs.StopGracePeriod)
 	if cs.Init != nil {
 		s.init = *cs.Init
 	}
@@ -177,7 +178,12 @@ func ContainerSpecFromSwarm(spec swarm.ServiceSpec) *ContainerSpec {
 	}
 	if spec.EndpointSpec != nil {
 		for _, p := range spec.EndpointSpec.Ports {
-			s.ports = append(s.ports, portSpec{host: uint16(p.PublishedPort), container: uint16(p.TargetPort), proto: Protocol(p.Protocol)})
+			hp, okHost := fitPort(p.PublishedPort)
+			cp, okTarget := fitPort(p.TargetPort)
+			if !okHost || !okTarget {
+				continue
+			}
+			s.ports = append(s.ports, portSpec{host: hp, container: cp, proto: Protocol(p.Protocol)})
 		}
 	}
 	s.x.readSwarm(spec)

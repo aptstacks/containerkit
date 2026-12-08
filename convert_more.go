@@ -19,7 +19,7 @@ import (
 func (x *extraSpec) applyEngine(cfg *container.Config, host *container.HostConfig, net **network.NetworkingConfig, errs *errList) {
 	cfg.Domainname = x.domainName
 	cfg.NetworkDisabled = x.networkDisabled
-	host.VolumesFrom = x.volumesFrom
+	host.VolumesFrom = slices.Clone(x.volumesFrom)
 	host.VolumeDriver = x.volumeDriver
 	if x.networkMode != "" {
 		host.NetworkMode = container.NetworkMode(x.networkMode)
@@ -32,18 +32,18 @@ func (x *extraSpec) applyEngine(cfg *container.Config, host *container.HostConfi
 		}
 		host.DNS = append(host.DNS, addr)
 	}
-	host.DNSOptions, host.DNSSearch, host.GroupAdd = x.dnsOptions, x.dnsSearch, x.groupAdd
+	host.DNSOptions, host.DNSSearch, host.GroupAdd = slices.Clone(x.dnsOptions), slices.Clone(x.dnsSearch), slices.Clone(x.groupAdd)
 	if x.logDriver != "" {
-		host.LogConfig = container.LogConfig{Type: x.logDriver, Config: x.logOptions}
+		host.LogConfig = container.LogConfig{Type: x.logDriver, Config: maps.Clone(x.logOptions)}
 	}
 	host.ShmSize = x.shmSize
 	r := &host.Resources
-	r.MemoryReservation, r.MemorySwap, r.MemorySwappiness = x.memReservation, x.memSwap, x.memSwappiness
+	r.MemoryReservation, r.MemorySwap, r.MemorySwappiness = x.memReservation, x.memSwap, clonePtr(x.memSwappiness)
 	r.CPUShares, r.CPUPeriod, r.CPUQuota = x.cpuShares, x.cpuPeriod, x.cpuQuota
 	r.CpusetCpus, r.CpusetMems = x.cpusetCPUs, x.cpusetMems
 	r.CPUCount, r.CPUPercent = x.cpuCount, x.cpuPercent
 	r.CPURealtimePeriod, r.CPURealtimeRuntime = x.cpuRTPeriod, x.cpuRTRuntime
-	r.PidsLimit = x.pidsLimit
+	r.PidsLimit = clonePtr(x.pidsLimit)
 	if x.oomKillDisable {
 		t := true
 		r.OomKillDisable = &t
@@ -60,15 +60,15 @@ func (x *extraSpec) applyEngine(cfg *container.Config, host *container.HostConfi
 	for _, u := range x.ulimits {
 		r.Ulimits = append(r.Ulimits, &container.Ulimit{Name: u.name, Soft: u.soft, Hard: u.hard})
 	}
-	host.Sysctls, host.SecurityOpt, host.StorageOpt = x.sysctls, x.securityOpt, x.storageOpt
+	host.Sysctls, host.SecurityOpt, host.StorageOpt = maps.Clone(x.sysctls), slices.Clone(x.securityOpt), maps.Clone(x.storageOpt)
 	for _, d := range x.devices {
 		r.Devices = append(r.Devices, container.DeviceMapping{PathOnHost: d.host, PathInContainer: d.container, CgroupPermissions: d.perms})
 	}
-	r.DeviceCgroupRules = x.deviceCgroup
+	r.DeviceCgroupRules = slices.Clone(x.deviceCgroup)
 	for _, g := range x.gpus {
-		req := container.DeviceRequest{Driver: g.driver, Count: g.count, DeviceIDs: g.ids}
+		req := container.DeviceRequest{Driver: g.driver, Count: g.count, DeviceIDs: slices.Clone(g.ids)}
 		if len(g.caps) > 0 {
-			req.Capabilities = [][]string{g.caps}
+			req.Capabilities = [][]string{slices.Clone(g.caps)}
 		}
 		r.DeviceRequests = append(r.DeviceRequests, req)
 	}
@@ -80,10 +80,10 @@ func (x *extraSpec) applyEngine(cfg *container.Config, host *container.HostConfi
 	r.CgroupParent = x.cgroupParent
 	host.Isolation = container.Isolation(x.isolation)
 	host.Runtime = x.runtime
-	host.Annotations = x.annotations
-	host.Links = x.links
-	host.Umask = x.umask
-	host.Tmpfs = x.tmpfsOpts
+	host.Annotations = maps.Clone(x.annotations)
+	host.Links = slices.Clone(x.links)
+	host.Umask = clonePtr(x.umask)
+	host.Tmpfs = maps.Clone(x.tmpfsOpts)
 	if x.consoleSize != nil {
 		host.ConsoleSize = *x.consoleSize
 	}
@@ -110,7 +110,7 @@ func (x *extraSpec) readEngine(cfg *container.Config, host *container.HostConfig
 	if host == nil {
 		return
 	}
-	x.volumesFrom, x.volumeDriver = host.VolumesFrom, host.VolumeDriver
+	x.volumesFrom, x.volumeDriver = slices.Clone(host.VolumesFrom), host.VolumeDriver
 	switch m := string(host.NetworkMode); {
 	case m == "host" || m == "none" || strings.HasPrefix(m, "container:"):
 		x.networkMode = m
@@ -118,19 +118,19 @@ func (x *extraSpec) readEngine(cfg *container.Config, host *container.HostConfig
 	for _, a := range host.DNS {
 		x.dns = append(x.dns, a.String())
 	}
-	x.dnsOptions, x.dnsSearch, x.groupAdd = host.DNSOptions, host.DNSSearch, host.GroupAdd
+	x.dnsOptions, x.dnsSearch, x.groupAdd = slices.Clone(host.DNSOptions), slices.Clone(host.DNSSearch), slices.Clone(host.GroupAdd)
 	if host.LogConfig.Type != "" {
-		x.logDriver, x.logOptions = host.LogConfig.Type, host.LogConfig.Config
+		x.logDriver, x.logOptions = host.LogConfig.Type, maps.Clone(host.LogConfig.Config)
 	}
 	x.shmSize = host.ShmSize
 	r := host.Resources
-	x.memReservation, x.memSwap, x.memSwappiness = r.MemoryReservation, r.MemorySwap, r.MemorySwappiness
+	x.memReservation, x.memSwap, x.memSwappiness = r.MemoryReservation, r.MemorySwap, clonePtr(r.MemorySwappiness)
 	x.cpuShares, x.cpuPeriod, x.cpuQuota = r.CPUShares, r.CPUPeriod, r.CPUQuota
 	x.cpusetCPUs, x.cpusetMems = r.CpusetCpus, r.CpusetMems
 	x.cpuCount, x.cpuPercent = r.CPUCount, r.CPUPercent
 	x.cpuRTPeriod, x.cpuRTRuntime = r.CPURealtimePeriod, r.CPURealtimeRuntime
 	if r.PidsLimit != nil && *r.PidsLimit != 0 {
-		x.pidsLimit = r.PidsLimit
+		x.pidsLimit = clonePtr(r.PidsLimit)
 	}
 	x.oomKillDisable = r.OomKillDisable != nil && *r.OomKillDisable
 	x.oomScoreAdj = host.OomScoreAdj
@@ -143,15 +143,15 @@ func (x *extraSpec) readEngine(cfg *container.Config, host *container.HostConfig
 	for _, u := range r.Ulimits {
 		x.ulimits = append(x.ulimits, ulimit{u.Name, u.Soft, u.Hard})
 	}
-	x.sysctls, x.securityOpt, x.storageOpt = host.Sysctls, host.SecurityOpt, host.StorageOpt
+	x.sysctls, x.securityOpt, x.storageOpt = maps.Clone(host.Sysctls), slices.Clone(host.SecurityOpt), maps.Clone(host.StorageOpt)
 	for _, d := range r.Devices {
 		x.devices = append(x.devices, deviceMapping{d.PathOnHost, d.PathInContainer, d.CgroupPermissions})
 	}
-	x.deviceCgroup = r.DeviceCgroupRules
+	x.deviceCgroup = slices.Clone(r.DeviceCgroupRules)
 	for _, d := range r.DeviceRequests {
-		g := gpuRequest{driver: d.Driver, count: d.Count, ids: d.DeviceIDs}
+		g := gpuRequest{driver: d.Driver, count: d.Count, ids: slices.Clone(d.DeviceIDs)}
 		if len(d.Capabilities) > 0 {
-			g.caps = d.Capabilities[0]
+			g.caps = slices.Clone(d.Capabilities[0])
 		}
 		x.gpus = append(x.gpus, g)
 	}
@@ -161,7 +161,7 @@ func (x *extraSpec) readEngine(cfg *container.Config, host *container.HostConfig
 	x.cgroupParent = r.CgroupParent
 	x.isolation = nonDefault(string(host.Isolation), "default")
 	x.runtime = nonDefault(host.Runtime, "runc")
-	x.annotations, x.links, x.umask, x.tmpfsOpts = host.Annotations, host.Links, host.Umask, host.Tmpfs
+	x.annotations, x.links, x.umask, x.tmpfsOpts = maps.Clone(host.Annotations), slices.Clone(host.Links), clonePtr(host.Umask), maps.Clone(host.Tmpfs)
 	if host.ConsoleSize != [2]uint{} {
 		cs := host.ConsoleSize
 		x.consoleSize = &cs
@@ -181,13 +181,13 @@ func (x *extraSpec) applyCompose(svc *types.ServiceConfig, workingDir string) {
 	c := &svc.ContainerSpec
 	svc.ContainerName = x.containerName
 	c.DomainName, c.MacAddress = x.domainName, x.macAddress
-	c.VolumesFrom, c.VolumeDriver = x.volumesFrom, x.volumeDriver
+	c.VolumesFrom, c.VolumeDriver = slices.Clone(x.volumesFrom), x.volumeDriver
 	if x.networkMode != "" {
 		c.NetworkMode = x.networkMode
 	}
-	c.DNS, c.DNSOpts, c.DNSSearch, c.GroupAdd = x.dns, x.dnsOptions, x.dnsSearch, x.groupAdd
+	c.DNS, c.DNSOpts, c.DNSSearch, c.GroupAdd = slices.Clone(x.dns), slices.Clone(x.dnsOptions), slices.Clone(x.dnsSearch), slices.Clone(x.groupAdd)
 	if x.logDriver != "" {
-		c.Logging = &types.LoggingConfig{Driver: x.logDriver, Options: x.logOptions}
+		c.Logging = &types.LoggingConfig{Driver: x.logDriver, Options: maps.Clone(x.logOptions)}
 	}
 	c.ShmSize = types.UnitBytes(x.shmSize)
 	c.MemReservation, c.MemSwapLimit = types.UnitBytes(x.memReservation), types.UnitBytes(x.memSwap)
@@ -220,13 +220,13 @@ func (x *extraSpec) applyCompose(svc *types.ServiceConfig, workingDir string) {
 	if len(x.sysctls) > 0 {
 		c.Sysctls = types.Mapping(maps.Clone(x.sysctls))
 	}
-	c.SecurityOpt, c.StorageOpt = x.securityOpt, x.storageOpt
+	c.SecurityOpt, c.StorageOpt = slices.Clone(x.securityOpt), maps.Clone(x.storageOpt)
 	for _, d := range x.devices {
 		c.Devices = append(c.Devices, types.DeviceMapping{Source: d.host, Target: d.container, Permissions: d.perms})
 	}
-	c.DeviceCgroupRules = x.deviceCgroup
+	c.DeviceCgroupRules = slices.Clone(x.deviceCgroup)
 	for _, g := range x.gpus {
-		c.Gpus = append(c.Gpus, types.DeviceRequest{Driver: g.driver, Count: types.DeviceCount(g.count), IDs: g.ids, Capabilities: g.caps})
+		c.Gpus = append(c.Gpus, types.DeviceRequest{Driver: g.driver, Count: types.DeviceCount(g.count), IDs: slices.Clone(g.ids), Capabilities: slices.Clone(g.caps)})
 	}
 	c.Ipc, c.Pid, c.Uts, c.UserNSMode = x.ipcMode, x.pidMode, x.utsMode, x.usernsMode
 	c.Cgroup, c.CgroupParent = x.cgroupnsMode, x.cgroupParent
@@ -234,8 +234,8 @@ func (x *extraSpec) applyCompose(svc *types.ServiceConfig, workingDir string) {
 	if len(x.annotations) > 0 {
 		c.Annotations = types.Mapping(maps.Clone(x.annotations))
 	}
-	svc.Links = x.links
-	c.Umask = x.umask
+	svc.Links = slices.Clone(x.links)
+	c.Umask = clonePtr(x.umask)
 	for _, target := range slices.Sorted(maps.Keys(x.tmpfsOpts)) {
 		v := types.ServiceVolumeConfig{Type: types.VolumeTypeTmpfs, Target: target}
 		if size, mode := tmpfsOptions(x.tmpfsOpts[target]); size > 0 || mode != nil {
@@ -249,7 +249,7 @@ func (x *extraSpec) applyCompose(svc *types.ServiceConfig, workingDir string) {
 	for _, f := range x.envFiles {
 		c.EnvFiles = append(c.EnvFiles, types.EnvFile{Path: absFrom(workingDir, f), Required: true})
 	}
-	c.LabelFiles = x.labelFiles
+	c.LabelFiles = slices.Clone(x.labelFiles)
 	for _, r := range x.secrets {
 		c.Secrets = append(c.Secrets, types.ServiceSecretConfig(r.compose()))
 	}
@@ -257,27 +257,27 @@ func (x *extraSpec) applyCompose(svc *types.ServiceConfig, workingDir string) {
 		c.Configs = append(c.Configs, types.ServiceConfigObjConfig(r.compose()))
 	}
 	c.PullPolicy, c.PullRefreshAfter = x.pullPolicy, x.pullRefreshAfter
-	svc.Attach = x.attach
+	svc.Attach = clonePtr(x.attach)
 	if x.extendsService != "" {
 		svc.Extends = &types.ExtendsConfig{File: x.extendsFile, Service: x.extendsService}
 	}
 	c.UseAPISocket = x.useAPISocket
 	for _, h := range x.postStart {
-		svc.PostStart = append(svc.PostStart, types.ServiceHook{Command: h.command, User: h.user})
+		svc.PostStart = append(svc.PostStart, types.ServiceHook{Command: slices.Clone(h.command), User: h.user})
 	}
 	for _, h := range x.preStop {
-		svc.PreStop = append(svc.PreStop, types.ServiceHook{Command: h.command, User: h.user})
+		svc.PreStop = append(svc.PreStop, types.ServiceHook{Command: slices.Clone(h.command), User: h.user})
 	}
 	if len(x.watch) > 0 {
 		svc.Develop = &types.DevelopConfig{}
 		for _, w := range x.watch {
 			svc.Develop.Watch = append(svc.Develop.Watch, types.Trigger{
-				Path: absFrom(workingDir, w.path), Action: types.WatchAction(w.action), Target: w.target, Ignore: w.ignore,
+				Path: absFrom(workingDir, w.path), Action: types.WatchAction(w.action), Target: w.target, Ignore: slices.Clone(w.ignore),
 			})
 		}
 	}
-	svc.ExternalLinks = x.externalLinks
-	svc.Scale = x.scale
+	svc.ExternalLinks = slices.Clone(x.externalLinks)
+	svc.Scale = clonePtr(x.scale)
 	if x.deployMode != "" || x.reserveCPUs > 0 || x.reserveMemory > 0 || len(x.placement) > 0 {
 		if svc.Deploy == nil {
 			svc.Deploy = &types.DeployConfig{}
@@ -286,7 +286,7 @@ func (x *extraSpec) applyCompose(svc *types.ServiceConfig, workingDir string) {
 		if x.reserveCPUs > 0 || x.reserveMemory > 0 {
 			svc.Deploy.Resources.Reservations = &types.Resource{NanoCPUs: types.NanoCPUs(x.reserveCPUs), MemoryBytes: types.UnitBytes(x.reserveMemory)}
 		}
-		svc.Deploy.Placement.Constraints = x.placement
+		svc.Deploy.Placement.Constraints = slices.Clone(x.placement)
 	}
 	if len(x.models) > 0 {
 		c.Models = map[string]*types.ServiceModelConfig{}
@@ -300,13 +300,13 @@ func (x *extraSpec) readCompose(svc types.ServiceConfig) {
 	c := svc.ContainerSpec
 	x.containerName = svc.ContainerName
 	x.domainName, x.macAddress = c.DomainName, c.MacAddress
-	x.volumesFrom, x.volumeDriver = c.VolumesFrom, c.VolumeDriver
+	x.volumesFrom, x.volumeDriver = slices.Clone(c.VolumesFrom), c.VolumeDriver
 	x.networkMode = c.NetworkMode
-	x.dns, x.dnsOptions, x.dnsSearch, x.groupAdd = c.DNS, c.DNSOpts, c.DNSSearch, c.GroupAdd
+	x.dns, x.dnsOptions, x.dnsSearch, x.groupAdd = slices.Clone(c.DNS), slices.Clone(c.DNSOpts), slices.Clone(c.DNSSearch), slices.Clone(c.GroupAdd)
 	if c.Logging != nil {
-		x.logDriver, x.logOptions = c.Logging.Driver, c.Logging.Options
+		x.logDriver, x.logOptions = c.Logging.Driver, maps.Clone(c.Logging.Options)
 	} else if c.LogDriver != "" {
-		x.logDriver, x.logOptions = c.LogDriver, c.LogOpt
+		x.logDriver, x.logOptions = c.LogDriver, maps.Clone(c.LogOpt)
 	}
 	x.shmSize = int64(c.ShmSize)
 	x.memReservation, x.memSwap = int64(c.MemReservation), int64(c.MemSwapLimit)
@@ -342,13 +342,13 @@ func (x *extraSpec) readCompose(svc types.ServiceConfig) {
 	if len(c.Sysctls) > 0 {
 		x.sysctls = maps.Clone(map[string]string(c.Sysctls))
 	}
-	x.securityOpt, x.storageOpt = c.SecurityOpt, c.StorageOpt
+	x.securityOpt, x.storageOpt = slices.Clone(c.SecurityOpt), maps.Clone(c.StorageOpt)
 	for _, d := range c.Devices {
 		x.devices = append(x.devices, deviceMapping{d.Source, d.Target, d.Permissions})
 	}
-	x.deviceCgroup = c.DeviceCgroupRules
+	x.deviceCgroup = slices.Clone(c.DeviceCgroupRules)
 	for _, g := range c.Gpus {
-		x.gpus = append(x.gpus, gpuRequest{driver: g.Driver, count: int(g.Count), ids: g.IDs, caps: g.Capabilities})
+		x.gpus = append(x.gpus, gpuRequest{driver: g.Driver, count: int(g.Count), ids: slices.Clone(g.IDs), caps: slices.Clone(g.Capabilities)})
 	}
 	x.ipcMode, x.pidMode, x.utsMode, x.usernsMode = c.Ipc, c.Pid, c.Uts, c.UserNSMode
 	x.cgroupnsMode, x.cgroupParent = c.Cgroup, c.CgroupParent
@@ -356,11 +356,11 @@ func (x *extraSpec) readCompose(svc types.ServiceConfig) {
 	if len(c.Annotations) > 0 {
 		x.annotations = maps.Clone(map[string]string(c.Annotations))
 	}
-	x.links, x.umask = svc.Links, c.Umask
+	x.links, x.umask = slices.Clone(svc.Links), clonePtr(c.Umask)
 	for _, f := range c.EnvFiles {
 		x.envFiles = append(x.envFiles, f.Path)
 	}
-	x.labelFiles = c.LabelFiles
+	x.labelFiles = slices.Clone(c.LabelFiles)
 	for _, r := range c.Secrets {
 		x.secrets = append(x.secrets, readFileRef(types.FileReferenceConfig(r)))
 	}
@@ -368,24 +368,24 @@ func (x *extraSpec) readCompose(svc types.ServiceConfig) {
 		x.configs = append(x.configs, readFileRef(types.FileReferenceConfig(r)))
 	}
 	x.pullPolicy, x.pullRefreshAfter = c.PullPolicy, c.PullRefreshAfter
-	x.attach = svc.Attach
+	x.attach = clonePtr(svc.Attach)
 	if svc.Extends != nil {
 		x.extendsFile, x.extendsService = svc.Extends.File, svc.Extends.Service
 	}
 	x.useAPISocket = c.UseAPISocket
 	for _, h := range svc.PostStart {
-		x.postStart = append(x.postStart, hook{command: h.Command, user: h.User})
+		x.postStart = append(x.postStart, hook{command: slices.Clone(h.Command), user: h.User})
 	}
 	for _, h := range svc.PreStop {
-		x.preStop = append(x.preStop, hook{command: h.Command, user: h.User})
+		x.preStop = append(x.preStop, hook{command: slices.Clone(h.Command), user: h.User})
 	}
 	if svc.Develop != nil {
 		for _, w := range svc.Develop.Watch {
-			x.watch = append(x.watch, watchRule{path: w.Path, action: string(w.Action), target: w.Target, ignore: w.Ignore})
+			x.watch = append(x.watch, watchRule{path: w.Path, action: string(w.Action), target: w.Target, ignore: slices.Clone(w.Ignore)})
 		}
 	}
-	x.externalLinks = svc.ExternalLinks
-	x.scale = svc.Scale
+	x.externalLinks = slices.Clone(svc.ExternalLinks)
+	x.scale = clonePtr(svc.Scale)
 	if d := svc.Deploy; d != nil {
 		if d.Mode == "global" {
 			x.deployMode = "global"
@@ -393,7 +393,7 @@ func (x *extraSpec) readCompose(svc types.ServiceConfig) {
 		if r := d.Resources.Reservations; r != nil {
 			x.reserveCPUs, x.reserveMemory = float64(r.NanoCPUs), int64(r.MemoryBytes)
 		}
-		x.placement = d.Placement.Constraints
+		x.placement = slices.Clone(d.Placement.Constraints)
 	}
 	x.models = sortedKeys(c.Models)
 }
@@ -401,15 +401,15 @@ func (x *extraSpec) readCompose(svc types.ServiceConfig) {
 // applySwarm writes the extra settings swarm supports onto a service spec.
 func (x *extraSpec) applySwarm(spec *swarm.ServiceSpec) {
 	cs := spec.TaskTemplate.ContainerSpec
-	cs.Groups = x.groupAdd
-	cs.Sysctls = x.sysctls
+	cs.Groups = slices.Clone(x.groupAdd)
+	cs.Sysctls = maps.Clone(x.sysctls)
 	cs.Isolation = container.Isolation(x.isolation)
 	cs.OomScoreAdj = int64(x.oomScoreAdj)
 	for _, u := range x.ulimits {
 		cs.Ulimits = append(cs.Ulimits, &container.Ulimit{Name: u.name, Soft: u.soft, Hard: u.hard})
 	}
 	if len(x.dns)+len(x.dnsSearch)+len(x.dnsOptions) > 0 {
-		cs.DNSConfig = &swarm.DNSConfig{Search: x.dnsSearch, Options: x.dnsOptions}
+		cs.DNSConfig = &swarm.DNSConfig{Search: slices.Clone(x.dnsSearch), Options: slices.Clone(x.dnsOptions)}
 		for _, d := range x.dns {
 			if a, err := netip.ParseAddr(d); err == nil {
 				cs.DNSConfig.Nameservers = append(cs.DNSConfig.Nameservers, a)
@@ -417,7 +417,7 @@ func (x *extraSpec) applySwarm(spec *swarm.ServiceSpec) {
 		}
 	}
 	if x.logDriver != "" {
-		spec.TaskTemplate.LogDriver = &swarm.Driver{Name: x.logDriver, Options: x.logOptions}
+		spec.TaskTemplate.LogDriver = &swarm.Driver{Name: x.logDriver, Options: maps.Clone(x.logOptions)}
 	}
 	if x.pidsLimit != nil || x.reserveCPUs > 0 || x.reserveMemory > 0 {
 		if spec.TaskTemplate.Resources == nil {
@@ -437,7 +437,7 @@ func (x *extraSpec) applySwarm(spec *swarm.ServiceSpec) {
 		if spec.TaskTemplate.Placement == nil {
 			spec.TaskTemplate.Placement = &swarm.Placement{}
 		}
-		spec.TaskTemplate.Placement.Constraints = x.placement
+		spec.TaskTemplate.Placement.Constraints = slices.Clone(x.placement)
 	}
 	if x.deployMode == "global" {
 		spec.Mode = swarm.ServiceMode{Global: &swarm.GlobalService{}}
@@ -446,7 +446,7 @@ func (x *extraSpec) applySwarm(spec *swarm.ServiceSpec) {
 
 func (x *extraSpec) readSwarm(spec swarm.ServiceSpec) {
 	cs := spec.TaskTemplate.ContainerSpec
-	x.groupAdd, x.sysctls, x.isolation = cs.Groups, cs.Sysctls, string(cs.Isolation)
+	x.groupAdd, x.sysctls, x.isolation = slices.Clone(cs.Groups), maps.Clone(cs.Sysctls), string(cs.Isolation)
 	x.oomScoreAdj = int(cs.OomScoreAdj)
 	for _, u := range cs.Ulimits {
 		x.ulimits = append(x.ulimits, ulimit{u.Name, u.Soft, u.Hard})
@@ -455,10 +455,10 @@ func (x *extraSpec) readSwarm(spec swarm.ServiceSpec) {
 		for _, a := range d.Nameservers {
 			x.dns = append(x.dns, a.String())
 		}
-		x.dnsSearch, x.dnsOptions = d.Search, d.Options
+		x.dnsSearch, x.dnsOptions = slices.Clone(d.Search), slices.Clone(d.Options)
 	}
 	if l := spec.TaskTemplate.LogDriver; l != nil {
-		x.logDriver, x.logOptions = l.Name, l.Options
+		x.logDriver, x.logOptions = l.Name, maps.Clone(l.Options)
 	}
 	if r := spec.TaskTemplate.Resources; r != nil {
 		if r.Limits != nil && r.Limits.Pids != 0 {
@@ -470,7 +470,7 @@ func (x *extraSpec) readSwarm(spec swarm.ServiceSpec) {
 		}
 	}
 	if p := spec.TaskTemplate.Placement; p != nil {
-		x.placement = p.Constraints
+		x.placement = slices.Clone(p.Constraints)
 	}
 	if spec.Mode.Global != nil {
 		x.deployMode = "global"
@@ -542,6 +542,37 @@ func readComposeThrottle(in []types.ThrottleDevice) []throttleDevice {
 		out = append(out, throttleDevice{t.Path, uint64(t.Rate)})
 	}
 	return out
+}
+
+// parseHostPort reads a published host port. Empty means "any port" and
+// gives 0. A range such as "8080-8081" or a value above 65535 reports false
+// so callers skip it, rather than wrapping it or turning it into port 0,
+// which would publish on a random port.
+func parseHostPort(v string) (uint16, bool) {
+	if v == "" {
+		return 0, true
+	}
+	n, err := strconv.ParseUint(v, 10, 16)
+	return uint16(n), err == nil
+}
+
+// fitPort narrows a 32-bit port from the Compose or Swarm types, reporting
+// false for values that a real port number can't hold.
+func fitPort(n uint32) (uint16, bool) {
+	if n > 0xFFFF {
+		return 0, false
+	}
+	return uint16(n), true
+}
+
+// clonePtr copies the value behind p so the spec and a converted struct
+// never share it.
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 func nonDefault(v string, defaults ...string) string {
