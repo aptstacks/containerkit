@@ -246,4 +246,4 @@ containerkit tracks Docker Engine API v1.57, compose-go v2.17 and Compose v5.7.
 
 ## License
 
-Apache 2.0. See [LICENSE](LICENSE).
+Copyright 2026 aptd3v. Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
