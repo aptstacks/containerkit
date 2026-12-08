@@ -166,3 +166,6 @@ type (
 	VolumeRemoveOptions        = client.VolumeRemoveOptions
 	VolumeUpdateOptions        = client.VolumeUpdateOptions
 )
+
+// ConsoleSize is a TTY size in rows (Height) and columns (Width).
+type ConsoleSize = client.ConsoleSize

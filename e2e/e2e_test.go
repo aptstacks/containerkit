@@ -459,3 +459,47 @@ func TestStackSecretsConfigsBuildSecret(t *testing.T) {
 		t.Fatalf("ulimit in service: %q", res.Stdout)
 	}
 }
+
+func TestShellAndAttachTerminal(t *testing.T) {
+	cli, ctx := connect(t), t.Context()
+	ctr, err := cli.Containers().Run(ctx, ck.NewContainer(unique("ck-tty")).Image(alpine).
+		Command("sh").TTY().StdinOpen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ctr.Remove(context.Background(), true) })
+
+	in, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	// Keep stdin open until the shell exits: a TTY exec ends on stdin EOF.
+	defer w.Close()
+	go w.WriteString("echo tty-$((40+2))\nexit 3\n")
+	var out bytes.Buffer
+	tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	code, err := ctr.Shell(tctx, in, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 3 || !strings.Contains(out.String(), "tty-42") {
+		t.Fatalf("shell: code=%d out=%q", code, out.String())
+	}
+
+	in2, w2, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in2.Close()
+	defer w2.Close()
+	go w2.WriteString("echo attached-$((1+1))\nexit 0\n")
+	var out2 bytes.Buffer
+	if err := ctr.AttachTerminal(tctx, in2, &out2); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out2.String(), "attached-2") {
+		t.Fatalf("attach: out=%q", out2.String())
+	}
+}

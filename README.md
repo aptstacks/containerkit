@@ -95,17 +95,28 @@ svc := ck.NewContainer("app").Image("shop/app:dev").Build(build) // or by Compos
 | Group | What's in it |
 | --- | --- |
 | `cli.Containers()` | `Run`, `Create`, `List`, `Prune` |
-| `cli.Container(id)` | `Start`, `Stop`, `Restart`, `Kill`, `Pause`, `Remove`, `Wait`, `Logs`, `Exec`, `CreateExec`, `Attach`, `Inspect`, `Spec`, `Stats`, `Top`, `Update`, `Rename`, `Resize`, `Diff`, `Export`, `Commit`, `CopyFrom`, `CopyTo`, `StatPath`, checkpoints |
+| `cli.Container(id)` | `Start`, `Stop`, `Restart`, `Kill`, `Pause`, `Remove`, `Wait`, `Logs`, `Exec`, `CreateExec`, `Attach`, `Inspect`, `Spec`, `Stats`, `Top`, `Update`, `Rename`, `Resize`, `Diff`, `Export`, `Commit`, `CopyFrom`, `CopyTo`, `StatPath`, checkpoints, `Shell`, `ShellWith`, `OpenTerminal`, `AttachTerminal` |
 | `cli.Images()` | `Pull`, `Push`, `Build`, `Tag`, `Inspect`, `InspectRemote`, `Exists`, `List`, `History`, `Attestations`, `Save`, `Load`, `Import`, `Search`, `Remove`, `Prune`, `PruneBuildCache`, `CancelBuild` |
 | `cli.Networks()` | `Create`, `Ensure`, `Inspect`, `List`, `Connect`, `Disconnect`, `Remove`, `Prune` |
 | `cli.Volumes()` | `Create`, `Inspect`, `List`, `Update`, `Remove`, `Prune` |
 | `cli.Stacks()` | `Bind` a Go project, `Load` compose files, `List`, `Generate` from containers |
-| `*Stack` | `Up`, `Down`, `Create`, `Start`, `Stop`, `Restart`, `Kill`, `Pause`, `Unpause`, `Remove`, `Ps`, `Logs`, `Run`, `Exec`, `Attach`, `Copy`, `Top`, `Port`, `Images`, `Volumes`, `Events`, `Wait`, `Scale`, `Pull`, `Push`, `Build`, `Export`, `Commit`, `Watch`, `Viz`, `Publish`, `Container`, `ServiceSpec`, `YAML` |
+| `*Stack` | `Up`, `Down`, `Create`, `Start`, `Stop`, `Restart`, `Kill`, `Pause`, `Unpause`, `Remove`, `Ps`, `Logs`, `Run`, `Exec`, `Attach`, `Copy`, `Top`, `Port`, `Images`, `Volumes`, `Events`, `Wait`, `Scale`, `Pull`, `Push`, `Build`, `Export`, `Commit`, `Watch`, `Viz`, `Publish`, `Container`, `Shell`, `ServiceSpec`, `YAML` |
 | `cli.Swarm()` | `Init`, `Join`, `Leave`, `Inspect`, `Update`, `UnlockKey`, `Unlock`, plus `Nodes()`, `Services()`, `Tasks()`, `Secrets()`, `Configs()` |
 | `cli.Plugins()` | `Install`, `Create`, `Inspect`, `List`, `Enable`, `Disable`, `Upgrade`, `Push`, `Set`, `Remove` |
 | `cli.System()` | `Info`, `Version`, `DiskUsage`, `Events`, `Login` |
 
 Operation options are plain structs. Most are the SDK's own types re-exported under their SDK names (`ck.ContainerLogsOptions`, `ck.ImagePullOptions`, ...), and the Compose ones carry a `Stack` prefix (`ck.StackUpOptions`, `ck.StackRunOptions`, ...). You never import the moby or Compose packages, and `cli.Engine()` and `cli.Compose()` hand you the raw SDK clients when you need them.
+
+## Interactive terminals
+
+`Shell` is `docker exec -it`: it puts your terminal in raw mode, forwards window resizes and returns the exit code. `AttachTerminal` is `docker attach` for a container started with `TTY()` and `StdinOpen()`.
+
+```go
+code, err := cli.Container("web").Shell(ctx, os.Stdin, os.Stdout, "/bin/sh")
+code, err = stack.Shell(ctx, "web", os.Stdin, os.Stdout) // docker compose exec
+```
+
+`OpenTerminal` returns the unstarted `*TerminalSession` and its `*Exec` when you want to drive it yourself. Pipes work in place of a terminal, without raw mode or resizing.
 
 ## Errors
 
