@@ -11,7 +11,6 @@ import (
 
 	"github.com/containerd/platforms"
 	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
@@ -137,21 +136,21 @@ func (s *ContainerSpec) engineParts() (EngineConfig, error) {
 	}
 
 	for _, m := range s.mounts {
-		mm := mount.Mount{Target: m.target, ReadOnly: m.readOnly}
-		switch m.kind {
-		case mountBind:
-			src, err := filepath.Abs(m.source)
+		src := m.source
+		if m.kind == mountBind {
+			abs, err := filepath.Abs(m.source)
 			if err != nil {
 				errs.add("bind %q: %v", m.source, err)
 				continue
 			}
-			mm.Type, mm.Source = mount.TypeBind, src
-		case mountVolume:
-			mm.Type, mm.Source = mount.TypeVolume, m.source
-		case mountTmpfs:
-			mm.Type = mount.TypeTmpfs
+			src = abs
 		}
-		host.Mounts = append(host.Mounts, mm)
+		if m.relabel != "" {
+			// The daemon relabels only binds given in the short form.
+			host.Binds = append(host.Binds, m.bindString(src))
+			continue
+		}
+		host.Mounts = append(host.Mounts, m.engineMount(src))
 	}
 
 	var netCfg *network.NetworkingConfig
@@ -239,14 +238,14 @@ func ContainerSpecFromEngine(name string, cfg *container.Config, host *container
 				s.ports = append(s.ports, p)
 			}
 		}
-		for _, m := range host.Mounts {
-			switch m.Type {
-			case mount.TypeBind:
-				s.Bind(m.Source, m.Target, m.ReadOnly)
-			case mount.TypeVolume:
-				s.addMount(mountSpec{kind: mountVolume, source: m.Source, target: m.Target, readOnly: m.ReadOnly})
-			case mount.TypeTmpfs:
-				s.Tmpfs(m.Target)
+		for _, b := range host.Binds {
+			if m, ok := mountFromBindString(b); ok {
+				s.addMount(m)
+			}
+		}
+		for _, mm := range host.Mounts {
+			if m, ok := mountFromEngine(mm); ok {
+				s.addMount(m)
 			}
 		}
 	}

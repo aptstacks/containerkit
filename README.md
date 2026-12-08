@@ -141,6 +141,23 @@ err = stack.Up(ctx, ck.StackUpOptions{})
 err = stack.Logs(ctx, os.Stdout, os.Stderr, ck.StackLogOptions{Follow: true})
 ```
 
+### Mount files, label them for SELinux and set capabilities
+
+`Bind`, `Volume` and `Tmpfs` cover the plain cases. For options, build a typed mount and add it; each builder only offers the options its mount type has:
+
+```go
+spec := ck.NewContainer("app").Image("alpine").
+	BindMount(ck.NewBindMount("./site", "/site").ReadOnly().Relabel(ck.RelabelPrivate)). // -v ./site:/site:ro,Z
+	VolumeMount(ck.NewVolumeMount("data", "/data").NoCopy().Subpath("app")).
+	TmpfsMount(ck.NewTmpfsMount("/tmp").Size(64 * ck.MiB).Mode(0o1777).Flag("noexec")).
+	ImageMount(ck.NewImageMount("busybox", "/tools").Subpath("bin")).
+	CapDrop(ck.CapAll).
+	CapAdd(ck.CapNetBindService, ck.CapChown).
+	EnvMap(map[string]string{"MODE": "prod", "LEVEL": "info"})
+```
+
+`Relabel` (`:z` / `:Z`) is written in the short `-v` form, the only one the daemon relabels, so it can't be combined with options that need the long form (non-recursive binds, volume subpath, labels or driver). Swarm services don't support it, and Compose can't combine it with bind propagation or `NoCopy`; each of these returns an error instead of dropping the label.
+
 ### Build an image
 
 Write the Dockerfile in Go, or use one on disk with `.DockerfilePath("Dockerfile")`.

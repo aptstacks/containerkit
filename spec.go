@@ -50,6 +50,7 @@ type mountSpec struct {
 	source   string
 	target   string
 	readOnly bool
+	mountOpts
 }
 
 type networkSpec struct {
@@ -268,12 +269,10 @@ func (s *ContainerSpec) Tmpfs(target string) *ContainerSpec {
 }
 
 func (s *ContainerSpec) addMount(m mountSpec) *ContainerSpec {
-	if m.target == "" || !strings.HasPrefix(m.target, "/") {
-		s.errs.add("%s mount: target %q must be an absolute container path", m.kind, m.target)
-		return s
-	}
-	if m.kind != mountTmpfs && m.source == "" {
-		s.errs.add("%s mount: source is empty", m.kind)
+	if errs := m.mountErrors(); len(errs) > 0 {
+		for _, e := range errs {
+			s.errs.add("%s mount %q: %s", m.kind, m.target, e)
+		}
 		return s
 	}
 	s.mounts = append(s.mounts, m)
@@ -355,16 +354,27 @@ func (s *ContainerSpec) StdinOpen() *ContainerSpec {
 	return s
 }
 
-// CapAdd adds Linux capabilities, such as "NET_ADMIN".
-func (s *ContainerSpec) CapAdd(caps ...string) *ContainerSpec {
-	s.capAdd = append(s.capAdd, caps...)
+// CapAdd adds Linux capabilities, such as [CapNetAdmin].
+func (s *ContainerSpec) CapAdd(caps ...Capability) *ContainerSpec {
+	s.capAdd = s.addCaps("CapAdd", s.capAdd, caps)
 	return s
 }
 
-// CapDrop drops Linux capabilities, such as "ALL".
-func (s *ContainerSpec) CapDrop(caps ...string) *ContainerSpec {
-	s.capDrop = append(s.capDrop, caps...)
+// CapDrop drops Linux capabilities, such as [CapAll].
+func (s *ContainerSpec) CapDrop(caps ...Capability) *ContainerSpec {
+	s.capDrop = s.addCaps("CapDrop", s.capDrop, caps)
 	return s
+}
+
+func (s *ContainerSpec) addCaps(method string, list []string, caps []Capability) []string {
+	for _, c := range caps {
+		if !c.valid() {
+			s.errs.add("%s: invalid capability %q", method, c)
+			continue
+		}
+		list = append(list, string(c))
+	}
+	return list
 }
 
 // ExtraHost adds an /etc/hosts entry mapping host to ip. Use

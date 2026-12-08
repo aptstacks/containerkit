@@ -31,6 +31,11 @@ func (s *ContainerSpec) SwarmServiceSpec() (swarm.ServiceSpec, error) {
 	if len(s.dependsOn) > 0 {
 		errs.add("DependsOn is not supported by swarm services")
 	}
+	for _, m := range s.mounts {
+		if m.relabel != "" {
+			errs.add("Relabel on mount %q is not supported by swarm services", m.target)
+		}
+	}
 	for _, name := range s.x.swarmUnsupported() {
 		errs.add("%s is not supported by swarm services", name)
 	}
@@ -143,14 +148,9 @@ func ContainerSpecFromSwarm(spec swarm.ServiceSpec) *ContainerSpec {
 		}
 	}
 	s.health = healthFromEngine(cs.Healthcheck)
-	for _, m := range cs.Mounts {
-		switch m.Type {
-		case "bind":
-			s.Bind(m.Source, m.Target, m.ReadOnly)
-		case "volume":
-			s.addMount(mountSpec{kind: mountVolume, source: m.Source, target: m.Target, readOnly: m.ReadOnly})
-		case "tmpfs":
-			s.Tmpfs(m.Target)
+	for _, mm := range cs.Mounts {
+		if m, ok := mountFromEngine(mm); ok {
+			s.addMount(m)
 		}
 	}
 	if r := spec.TaskTemplate.Resources; r != nil && r.Limits != nil {

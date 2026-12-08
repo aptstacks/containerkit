@@ -88,12 +88,14 @@ func (s *ContainerSpec) ServiceConfig(workingDir string) (types.ServiceConfig, e
 	}
 
 	for _, m := range s.mounts {
-		v := types.ServiceVolumeConfig{Type: string(m.kind), Source: m.source, Target: m.target, ReadOnly: m.readOnly}
-		if m.kind == mountBind {
-			v.Source = absFrom(workingDir, m.source)
-			v.Bind = &types.ServiceVolumeBind{CreateHostPath: true}
+		v, mountErrs := m.composeVolume(workingDir)
+		for _, e := range mountErrs {
+			errs.add("%s", e)
 		}
 		c.Volumes = append(c.Volumes, v)
+	}
+	if err := errs.join(s.owner()); err != nil {
+		return types.ServiceConfig{}, err
 	}
 	if len(s.networks) > 0 {
 		c.Networks = map[string]*types.ServiceNetworkConfig{}
@@ -200,27 +202,16 @@ func ContainerSpecFromService(svc types.ServiceConfig) *ContainerSpec {
 		s.stopTimeout = &d
 	}
 	for _, v := range c.Volumes {
-		switch v.Type {
-		case types.VolumeTypeBind:
-			s.Bind(v.Source, v.Target, v.ReadOnly)
-		case types.VolumeTypeVolume:
-			if v.Source == "" {
-				continue // anonymous volume: nothing to name
-			}
-			s.addMount(mountSpec{kind: mountVolume, source: v.Source, target: v.Target, readOnly: v.ReadOnly})
-		case types.VolumeTypeTmpfs:
-			if t := v.Tmpfs; t != nil && (t.Size > 0 || t.Mode != 0) {
-				var opts []string
-				if t.Size > 0 {
-					opts = append(opts, "size="+strconv.FormatInt(int64(t.Size), 10))
-				}
-				if t.Mode != 0 {
-					opts = append(opts, "mode="+strconv.FormatUint(uint64(t.Mode), 8))
-				}
-				s.TmpfsWithOptions(v.Target, strings.Join(opts, ","))
+		if t := v.Tmpfs; v.Type == types.VolumeTypeTmpfs {
+			if t != nil && (t.Size > 0 || t.Mode != 0) {
+				s.TmpfsWithOptions(v.Target, formatTmpfsOptions(int64(t.Size), t.Mode))
 			} else {
 				s.Tmpfs(v.Target)
 			}
+			continue
+		}
+		if m, ok := mountFromCompose(v); ok {
+			s.addMount(m)
 		}
 	}
 	for _, name := range sortedKeys(c.Networks) {
