@@ -2,6 +2,7 @@ package containerkit
 
 import (
 	"context"
+	"fmt"
 	"io"
 
 	"github.com/docker/cli/cli/command"
@@ -70,7 +71,16 @@ func (d *Dialer) DryRun() *Dialer {
 // of it. It does not contact the daemon; call [Client.Ping] to check.
 func (d *Dialer) Connect() (*Client, error) {
 	opts := []client.Opt{client.FromEnv}
-	if d.host != "" {
+	if d.host == "" {
+		// Resolve the daemon the way the docker CLI does: DOCKER_HOST, then
+		// DOCKER_CONTEXT, then the current context in the docker config.
+		// Docker Desktop, colima and remote contexts all depend on this.
+		epOpts, err := contextEndpoint()
+		if err != nil {
+			return nil, newError("connect", "docker context", err)
+		}
+		opts = append(opts, epOpts...)
+	} else {
 		opts = append(opts, client.WithHost(d.host))
 	}
 	if d.tls != nil {
@@ -140,3 +150,24 @@ func (c *Client) Ping(ctx context.Context) error {
 
 // Close releases the daemon connection.
 func (c *Client) Close() error { return c.engine.Close() }
+
+// contextEndpoint returns client options for the docker CLI's active
+// endpoint, including TLS settings and ssh:// connection helpers.
+func contextEndpoint() ([]client.Opt, error) {
+	cli, err := command.NewDockerCli()
+	if err != nil {
+		return nil, err
+	}
+	if err := cli.Initialize(cliflags.NewClientOptions()); err != nil {
+		return nil, err
+	}
+	// DockerEndpoint falls back to the default socket when the context is
+	// missing; report that instead of dialing the wrong daemon.
+	if name := cli.CurrentContext(); name != command.DefaultContextName {
+		if _, err := cli.ContextStore().GetMetadata(name); err != nil {
+			return nil, fmt.Errorf("docker context %q: %w", name, err)
+		}
+	}
+	ep := cli.DockerEndpoint()
+	return ep.ClientOpts()
+}
