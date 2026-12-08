@@ -111,6 +111,8 @@ type ContainerSpec struct {
 	profiles  []string
 	build     *ImageBuild
 
+	x extraSpec
+
 	errs errList
 }
 

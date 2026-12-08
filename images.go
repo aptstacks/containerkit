@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/jsonstream"
 )
 
@@ -47,6 +48,13 @@ func (g *Images) Build(ctx context.Context, b *ImageBuild, logs io.Writer) error
 	if err := b.Validate(); err != nil {
 		return err
 	}
+	var errs errList
+	for _, name := range b.composeOnly() {
+		errs.add("%s needs BuildKit; build through Compose with ContainerSpec.Build", name)
+	}
+	if err := errs.join("image build"); err != nil {
+		return err
+	}
 	archive, dockerfile, err := b.contextTar()
 	if err != nil {
 		return wrapOp("build context", err)
@@ -61,6 +69,11 @@ func (g *Images) Build(ctx context.Context, b *ImageBuild, logs io.Writer) error
 		ShmSize:     b.shmSize,
 		Remove:      true,
 		ForceRemove: true,
+		CacheFrom:   b.cacheFrom,
+		NetworkMode: b.network,
+		ExtraHosts:  b.extraHosts,
+		Squash:      b.squash,
+		Isolation:   container.Isolation(b.isolation),
 	}
 	if len(b.args) > 0 {
 		opts.BuildArgs = map[string]*string{}

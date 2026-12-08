@@ -64,6 +64,12 @@ res, err := db.Exec(ctx, "psql", "-U", "postgres", "-c", "select 1")
 
 Settings that only exist in one runtime say so in their doc. `AutoRemove` is Engine only, and `DependsOn`, `Replicas`, `Profiles` and `Build` are Compose only. The runtime that can't honor a setting returns an error rather than silently dropping it.
 
+## Every setting
+
+`ContainerSpec` covers the Engine's Config and HostConfig and compose-go's service: image, command, env, labels, ports, binds, volumes, tmpfs (with options), networks and network modes, restart, healthcheck, memory, swap, reservations, CPU limits, shares, quota and sets, pids, OOM settings, blkio weights and throttles, ulimits, sysctls, devices, device cgroup rules, GPUs and device requests, security and storage options, capabilities, DNS, extra hosts, log driver, shm size, ipc, pid, uts, userns and cgroup namespaces, runtime, isolation, annotations, umask, links and more.
+
+Compose-only settings are on the same spec: `DependsOn*`, `Replicas`, `Scale`, `Profiles`, `Build`, `ContainerName`, `EnvFile`, `LabelFile`, `UseSecret`, `UseConfig`, `UseModel`, `PullPolicy`, `PostStart`, `PreStop`, `Watch`, `Extends`, `Reserve`, `PlacementConstraint` and `DeployGlobal`. `Project` declares the matching `SecretFile`, `SecretEnv`, `ConfigFromFile`, `ConfigContent`, `Model`, volumes and networks. `ImageBuild` adds `BuildSecret`, `SSH`, `CacheFrom`, `CacheTo`, `AdditionalContext`, `Entitlement`, `Provenance` and `SBOM` for BuildKit builds.
+
 ## Dockerfiles and builds
 
 ```go

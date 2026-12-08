@@ -24,6 +24,18 @@ func (s *ContainerSpec) ServiceConfig(workingDir string) (types.ServiceConfig, e
 	if s.autoRemove {
 		errs.add("AutoRemove is Engine only; Compose manages container lifetime")
 	}
+	if s.build != nil && s.build.squash {
+		errs.add("Squash is Engine only; Compose builds with BuildKit")
+	}
+	for _, name := range s.x.engineOnly() {
+		errs.add("%s is Engine only", name)
+	}
+	if s.x.networkMode != "" && len(s.networks) > 0 {
+		errs.add("NetworkMode and Network cannot be combined")
+	}
+	if s.x.memReservation > 0 && s.x.reserveMemory > 0 && s.x.memReservation != s.x.reserveMemory {
+		errs.add("MemoryReservation and Reserve set different memory reservations")
+	}
 	if err := errs.join(s.owner()); err != nil {
 		return types.ServiceConfig{}, err
 	}
@@ -138,6 +150,7 @@ func (s *ContainerSpec) ServiceConfig(workingDir string) (types.ServiceConfig, e
 		n := *s.replicas
 		svc.Deploy = &types.DeployConfig{Replicas: &n}
 	}
+	s.x.applyCompose(&svc, workingDir)
 	return svc, nil
 }
 
@@ -196,7 +209,18 @@ func ContainerSpecFromService(svc types.ServiceConfig) *ContainerSpec {
 			}
 			s.addMount(mountSpec{kind: mountVolume, source: v.Source, target: v.Target, readOnly: v.ReadOnly})
 		case types.VolumeTypeTmpfs:
-			s.Tmpfs(v.Target)
+			if t := v.Tmpfs; t != nil && (t.Size > 0 || t.Mode != 0) {
+				var opts []string
+				if t.Size > 0 {
+					opts = append(opts, "size="+strconv.FormatInt(int64(t.Size), 10))
+				}
+				if t.Mode != 0 {
+					opts = append(opts, "mode="+strconv.FormatUint(uint64(t.Mode), 8))
+				}
+				s.TmpfsWithOptions(v.Target, strings.Join(opts, ","))
+			} else {
+				s.Tmpfs(v.Target)
+			}
 		}
 	}
 	for _, name := range sortedKeys(c.Networks) {
@@ -256,6 +280,7 @@ func ContainerSpecFromService(svc types.ServiceConfig) *ContainerSpec {
 		s.replicas = &n
 	}
 	s.profiles = slices.Clone(svc.Profiles)
+	s.x.readCompose(svc)
 	return s
 }
 

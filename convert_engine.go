@@ -30,6 +30,9 @@ func (s *ContainerSpec) EngineConfig() (EngineConfig, error) {
 	if len(s.dependsOn) > 0 {
 		errs.add("DependsOn is Compose only; add the spec to a Project")
 	}
+	for _, name := range s.x.composeOnly() {
+		errs.add("%s is Compose only; add the spec to a Project", name)
+	}
 	if s.replicas != nil {
 		errs.add("Replicas is Compose only; add the spec to a Project")
 	}
@@ -160,6 +163,11 @@ func (s *ContainerSpec) engineParts() (EngineConfig, error) {
 		}
 	}
 
+	if s.x.networkMode != "" && len(s.networks) > 0 {
+		errs.add("NetworkMode and Network cannot be combined")
+	}
+	s.x.applyEngine(cfg, host, &netCfg, &errs)
+
 	var plat *ocispec.Platform
 	if s.platform != "" {
 		p, err := platforms.Parse(s.platform)
@@ -264,6 +272,10 @@ func ContainerSpecFromEngine(name string, cfg *container.Config, host *container
 			}
 			s.Network(name, aliases...)
 		}
+	}
+	s.x.readEngine(cfg, host, net)
+	if s.x.networkMode != "" {
+		s.networks = nil // host, none and container: modes have no named networks
 	}
 	return s
 }

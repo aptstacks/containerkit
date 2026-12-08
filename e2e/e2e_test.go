@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -358,5 +359,103 @@ func TestDaemonErrorsAreTyped(t *testing.T) {
 	}
 	if err := stack.Up(ctx, ck.StackUpOptions{Services: []string{"ghost"}}); !ck.IsComposeNotFoundError(err) {
 		t.Errorf("up unknown service: %v (kind %v)", err, ck.KindOf(err))
+	}
+}
+
+func TestExtraSettingsOnEngine(t *testing.T) {
+	cli, ctx := connect(t), t.Context()
+	spec := ck.NewContainer(unique("ck-extra")).Image(alpine).
+		Command("sleep", "300").
+		DNS("9.9.9.9").DNSSearch("ck.test").
+		Ulimit("nofile", 1111, 2222).
+		PidsLimit(64).
+		ShmSize(32*ck.MiB).
+		TmpfsWithOptions("/scratch", "size=8m").
+		Sysctl("net.ipv4.ip_unprivileged_port_start", "0").
+		Logging("json-file", map[string]string{"max-size": "1m"}).
+		SecurityOpt("no-new-privileges:true").
+		DomainName("example.test").
+		CapDrop("NET_RAW")
+	ctr, err := cli.Containers().Run(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ctr.Remove(context.Background(), true) })
+
+	checks := map[string]string{
+		"ulimit -n":            "1111",
+		"cat /etc/resolv.conf": "nameserver 9.9.9.9",
+		"df -k /dev/shm":       "32768",
+		"df -k /scratch":       "8192",
+		"sysctl -n net.ipv4.ip_unprivileged_port_start": "0",
+		"hostname -d": "example.test",
+	}
+	for cmd, want := range checks {
+		res, err := ctr.Exec(ctx, "sh", "-c", cmd)
+		if err != nil || !strings.Contains(res.Stdout, want) {
+			t.Errorf("%s: want %q, got %q %q (%v)", cmd, want, res.Stdout, res.Stderr, err)
+		}
+	}
+
+	// Read the live container back and compare the extras.
+	back, err := ctr.Spec(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := back.EngineConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := cfg.HostConfig
+	if *h.PidsLimit != 64 || h.Ulimits[0].Soft != 1111 || h.ShmSize != 32*ck.MiB || h.LogConfig.Config["max-size"] != "1m" {
+		t.Fatalf("live round trip lost extras: %+v", h)
+	}
+}
+
+func TestStackSecretsConfigsBuildSecret(t *testing.T) {
+	cli, ctx := connect(t), t.Context()
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/token", []byte("tok-123"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	name := unique("cksec")
+	app := ck.NewContainer("app").
+		Image(name+"/app:dev").
+		Build(ck.NewImageBuild("").
+			BuildSecret("buildtok", "token").
+			Dockerfile(ck.NewDockerfile().
+				Syntax("docker/dockerfile:1").
+				From(alpine).
+				RunWithMount("type=secret,id=buildtok", "cp /run/secrets/buildtok /baked"))).
+		Command("sh", "-c", "cat /baked /run/secrets/token /etc/app.conf; echo; sleep 300").
+		UseSecret("token", "").
+		UseConfig("appconf", "/etc/app.conf").
+		Ulimit("nofile", 4096, 4096)
+	proj := ck.NewProject(name).WorkingDir(dir).
+		SecretFile("token", "token").
+		ConfigContent("appconf", "|conf-ok").
+		Service(app)
+	stack, err := cli.Stacks().Bind(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stack.Down(context.Background(), ck.StackDownOptions{RemoveImages: true}) })
+	if err := stack.Up(ctx, ck.StackUpOptions{Build: true, Wait: true, WaitTimeout: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	var out, errOut bytes.Buffer
+	if err := stack.Logs(ctx, &out, &errOut, ck.StackLogOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "tok-123tok-123|conf-ok") {
+		t.Fatalf("logs %q, stderr %q", out.String(), errOut.String())
+	}
+	ctr, err := stack.Container(ctx, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := ctr.Exec(ctx, "sh", "-c", "ulimit -n"); strings.TrimSpace(res.Stdout) != "4096" {
+		t.Fatalf("ulimit in service: %q", res.Stdout)
 	}
 }

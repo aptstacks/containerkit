@@ -35,7 +35,24 @@ type ImageBuild struct {
 	pull           bool
 	platforms      []string
 	shmSize        int64
+	secrets        []buildSecret
+	ssh            []types.SSHKey
+	cacheFrom      []string
+	cacheTo        []string
+	contexts       map[string]string
+	network        string
+	extraHosts     []string
+	privileged     bool
+	squash         bool
+	isolation      string
+	entitlements   []string
+	provenance     string
+	sbom           string
 	errs           errList
+}
+
+type buildSecret struct {
+	id, file, env string
 }
 
 // NewImageBuild starts a build with contextDir as the build context. An
@@ -127,6 +144,120 @@ func (b *ImageBuild) ShmSize(bytes int64) *ImageBuild {
 	return b
 }
 
+// BuildSecret exposes the file at path to RUN --mount=type=secret,id=id.
+// Compose only: the Engine's classic builder has no secrets.
+func (b *ImageBuild) BuildSecret(id, path string) *ImageBuild {
+	b.secrets = append(b.secrets, buildSecret{id: id, file: path})
+	return b
+}
+
+// BuildSecretEnv exposes the environment variable env to
+// RUN --mount=type=secret,id=id. Compose only.
+func (b *ImageBuild) BuildSecretEnv(id, env string) *ImageBuild {
+	b.secrets = append(b.secrets, buildSecret{id: id, env: env})
+	return b
+}
+
+// SSH forwards an SSH agent socket or key to RUN --mount=type=ssh. Use
+// "default" as id and an empty path for the local agent. Compose only.
+func (b *ImageBuild) SSH(id, path string) *ImageBuild {
+	b.ssh = append(b.ssh, types.SSHKey{ID: id, Path: path})
+	return b
+}
+
+// CacheFrom imports build cache from refs, such as "type=registry,ref=x".
+func (b *ImageBuild) CacheFrom(refs ...string) *ImageBuild {
+	b.cacheFrom = append(b.cacheFrom, refs...)
+	return b
+}
+
+// CacheTo exports build cache to refs. Compose only.
+func (b *ImageBuild) CacheTo(refs ...string) *ImageBuild {
+	b.cacheTo = append(b.cacheTo, refs...)
+	return b
+}
+
+// AdditionalContext names another build context, usable as
+// COPY --from=name. path may be a directory, an image ("docker-image://x")
+// or a URL. Compose only.
+func (b *ImageBuild) AdditionalContext(name, path string) *ImageBuild {
+	if b.contexts == nil {
+		b.contexts = map[string]string{}
+	}
+	b.contexts[name] = path
+	return b
+}
+
+// BuildNetwork sets the network mode for RUN steps, such as "host" or
+// "none".
+func (b *ImageBuild) BuildNetwork(mode string) *ImageBuild {
+	b.network = mode
+	return b
+}
+
+// BuildExtraHost adds an /etc/hosts entry for RUN steps.
+func (b *ImageBuild) BuildExtraHost(host, ip string) *ImageBuild {
+	b.extraHosts = append(b.extraHosts, host+":"+ip)
+	return b
+}
+
+// BuildPrivileged runs RUN steps privileged. Compose only.
+func (b *ImageBuild) BuildPrivileged() *ImageBuild {
+	b.privileged = true
+	return b
+}
+
+// Squash squashes new layers into one. Engine only (classic builder).
+func (b *ImageBuild) Squash() *ImageBuild {
+	b.squash = true
+	return b
+}
+
+// BuildIsolation sets the build isolation (Windows).
+func (b *ImageBuild) BuildIsolation(isolation string) *ImageBuild {
+	b.isolation = isolation
+	return b
+}
+
+// Entitlement grants a BuildKit entitlement, such as "network.host".
+// Compose only.
+func (b *ImageBuild) Entitlement(names ...string) *ImageBuild {
+	b.entitlements = append(b.entitlements, names...)
+	return b
+}
+
+// Provenance sets the provenance attestation mode, such as "mode=max".
+// Compose only.
+func (b *ImageBuild) Provenance(mode string) *ImageBuild {
+	b.provenance = mode
+	return b
+}
+
+// SBOM sets the SBOM attestation, such as "true". Compose only.
+func (b *ImageBuild) SBOM(mode string) *ImageBuild {
+	b.sbom = mode
+	return b
+}
+
+// composeOnly names settings the Engine's classic builder cannot honor.
+func (b *ImageBuild) composeOnly() []string {
+	var out []string
+	add := func(set bool, name string) {
+		if set {
+			out = append(out, name)
+		}
+	}
+	add(len(b.secrets) > 0, "BuildSecret")
+	add(len(b.ssh) > 0, "SSH")
+	add(len(b.cacheTo) > 0, "CacheTo")
+	add(len(b.contexts) > 0, "AdditionalContext")
+	add(b.privileged, "BuildPrivileged")
+	add(len(b.entitlements) > 0, "Entitlement")
+	add(b.provenance != "", "Provenance")
+	add(b.sbom != "", "SBOM")
+	return out
+}
+
 // Validate reports collected errors, including the inline Dockerfile's.
 func (b *ImageBuild) Validate() error {
 	errs := append(errList(nil), b.errs...)
@@ -163,6 +294,20 @@ func (b *ImageBuild) buildConfig(workingDir string) *types.BuildConfig {
 	if b.dockerfile != nil {
 		cfg.DockerfileInline = b.dockerfile.String()
 	}
+	for _, sec := range b.secrets {
+		cfg.Secrets = append(cfg.Secrets, types.ServiceSecretConfig{Source: sec.id})
+	}
+	cfg.SSH = slices.Clone(b.ssh)
+	cfg.CacheFrom, cfg.CacheTo = slices.Clone(b.cacheFrom), slices.Clone(b.cacheTo)
+	if len(b.contexts) > 0 {
+		cfg.AdditionalContexts = types.Mapping{}
+		for k, v := range b.contexts {
+			cfg.AdditionalContexts[k] = absContext(workingDir, v)
+		}
+	}
+	cfg.Network, cfg.ExtraHosts = b.network, hostsList(b.extraHosts)
+	cfg.Privileged, cfg.Isolation = b.privileged, b.isolation
+	cfg.Entitlements, cfg.Provenance, cfg.SBOM = b.entitlements, b.provenance, b.sbom
 	if len(b.args) > 0 {
 		cfg.Args = types.MappingWithEquals{}
 		for k, v := range b.args {
@@ -194,6 +339,21 @@ func imageBuildFromCompose(cfg *types.BuildConfig) *ImageBuild {
 	for k, v := range cfg.Labels {
 		b.ImageLabel(k, v)
 	}
+	for _, sec := range cfg.Secrets {
+		b.secrets = append(b.secrets, buildSecret{id: sec.Source})
+	}
+	b.ssh = slices.Clone(cfg.SSH)
+	b.cacheFrom, b.cacheTo = slices.Clone([]string(cfg.CacheFrom)), slices.Clone([]string(cfg.CacheTo))
+	for k, v := range cfg.AdditionalContexts {
+		b.AdditionalContext(k, v)
+	}
+	b.network = cfg.Network
+	if len(cfg.ExtraHosts) > 0 {
+		b.extraHosts = cfg.ExtraHosts.AsList(":")
+		slices.Sort(b.extraHosts)
+	}
+	b.privileged, b.isolation = cfg.Privileged, cfg.Isolation
+	b.entitlements, b.provenance, b.sbom = cfg.Entitlements, cfg.Provenance, cfg.SBOM
 	return b
 }
 
@@ -293,4 +453,13 @@ func addDirToTar(tw *tar.Writer, root, dockerfile string) error {
 		_, err = io.Copy(tw, f)
 		return err
 	})
+}
+
+// absContext resolves a local additional context against dir, leaving
+// image and URL contexts alone.
+func absContext(dir, v string) string {
+	if strings.Contains(v, "://") {
+		return v
+	}
+	return absFrom(dir, v)
 }

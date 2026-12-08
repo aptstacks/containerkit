@@ -113,7 +113,15 @@ func (c *Container) Spec(ctx context.Context) (*ContainerSpec, error) {
 	}
 	var net *network.NetworkingConfig
 	if d.NetworkSettings != nil && len(d.NetworkSettings.Networks) > 0 {
-		net = &network.NetworkingConfig{EndpointsConfig: d.NetworkSettings.Networks}
+		net = &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{}}
+		for name, ep := range d.NetworkSettings.Networks {
+			// Drop the daemon-assigned MAC and addresses so a re-run gets fresh ones.
+			var aliases []string
+			if ep != nil {
+				aliases = ep.Aliases
+			}
+			net.EndpointsConfig[name] = &network.EndpointSettings{Aliases: aliases}
+		}
 	}
 	return ContainerSpecFromEngine(d.Name, d.Config, d.HostConfig, net), nil
 }

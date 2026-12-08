@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/compose-spec/compose-go/v2/types"
 )
@@ -18,6 +19,9 @@ type Project struct {
 	services   []*ContainerSpec
 	networks   map[string]types.NetworkConfig
 	volumes    map[string]types.VolumeConfig
+	secrets    map[string]types.SecretConfig
+	configs    map[string]types.ConfigObjConfig
+	models     map[string]types.ModelConfig
 	errs       errList
 }
 
@@ -100,6 +104,75 @@ func (p *Project) ExternalNetwork(name string) *Project {
 	return p
 }
 
+// SecretFile declares a secret read from a file, for
+// [ContainerSpec.UseSecret].
+func (p *Project) SecretFile(name, path string) *Project {
+	p.secret(name, types.SecretConfig{File: path})
+	return p
+}
+
+// SecretEnv declares a secret read from an environment variable of the
+// process that runs Compose.
+func (p *Project) SecretEnv(name, envVar string) *Project {
+	p.secret(name, types.SecretConfig{Environment: envVar})
+	return p
+}
+
+// ExternalSecret declares a secret that already exists on the platform.
+func (p *Project) ExternalSecret(name string) *Project {
+	p.secret(name, types.SecretConfig{Name: name, External: true})
+	return p
+}
+
+func (p *Project) secret(name string, cfg types.SecretConfig) {
+	if p.secrets == nil {
+		p.secrets = map[string]types.SecretConfig{}
+	}
+	p.secrets[name] = cfg
+}
+
+// ConfigFromFile declares a config read from a file, for
+// [ContainerSpec.UseConfig].
+func (p *Project) ConfigFromFile(name, path string) *Project {
+	p.config(name, types.ConfigObjConfig{File: path})
+	return p
+}
+
+// ConfigContent declares a config with inline content.
+func (p *Project) ConfigContent(name, content string) *Project {
+	p.config(name, types.ConfigObjConfig{Content: content})
+	return p
+}
+
+// ConfigEnv declares a config read from an environment variable.
+func (p *Project) ConfigEnv(name, envVar string) *Project {
+	p.config(name, types.ConfigObjConfig{Environment: envVar})
+	return p
+}
+
+// ExternalConfig declares a config that already exists on the platform.
+func (p *Project) ExternalConfig(name string) *Project {
+	p.config(name, types.ConfigObjConfig{Name: name, External: true})
+	return p
+}
+
+func (p *Project) config(name string, cfg types.ConfigObjConfig) {
+	if p.configs == nil {
+		p.configs = map[string]types.ConfigObjConfig{}
+	}
+	p.configs[name] = cfg
+}
+
+// Model declares an AI model, such as Model("llm", "ai/smollm2"), for
+// [ContainerSpec.UseModel].
+func (p *Project) Model(name, model string) *Project {
+	if p.models == nil {
+		p.models = map[string]types.ModelConfig{}
+	}
+	p.models[name] = types.ModelConfig{Name: name, Model: model}
+	return p
+}
+
 // Validate reports project errors and every service's errors, including
 // dependencies on services that are not in the project.
 func (p *Project) Validate() error {
@@ -133,6 +206,30 @@ func (p *Project) ComposeProject() (*types.Project, error) {
 	for name, v := range p.volumes {
 		proj.Volumes[name] = v
 	}
+	for name, sec := range p.secrets {
+		if sec.File != "" {
+			sec.File = absFrom(dir, sec.File)
+		}
+		if proj.Secrets == nil {
+			proj.Secrets = types.Secrets{}
+		}
+		proj.Secrets[name] = sec
+	}
+	for name, c := range p.configs {
+		if c.File != "" {
+			c.File = absFrom(dir, c.File)
+		}
+		if proj.Configs == nil {
+			proj.Configs = types.Configs{}
+		}
+		proj.Configs[name] = c
+	}
+	for name, m := range p.models {
+		if proj.Models == nil {
+			proj.Models = types.Models{}
+		}
+		proj.Models[name] = m
+	}
 	if len(p.services) == 0 {
 		errs.add("no services")
 	}
@@ -152,6 +249,22 @@ func (p *Project) ComposeProject() (*types.Project, error) {
 				proj.Volumes[m.source] = types.VolumeConfig{}
 			}
 		}
+		if spec.build != nil {
+			// Build secrets declared on the ImageBuild become project secrets.
+			for _, sec := range spec.build.secrets {
+				if _, ok := proj.Secrets[sec.id]; ok || (sec.file == "" && sec.env == "") {
+					continue
+				}
+				if proj.Secrets == nil {
+					proj.Secrets = types.Secrets{}
+				}
+				cfg := types.SecretConfig{Environment: sec.env}
+				if sec.file != "" {
+					cfg.File = absFrom(dir, sec.file)
+				}
+				proj.Secrets[sec.id] = cfg
+			}
+		}
 		proj.Services[svc.Name] = svc
 	}
 	for _, spec := range p.services {
@@ -160,10 +273,31 @@ func (p *Project) ComposeProject() (*types.Project, error) {
 				errs.add("service %q depends on unknown service %q", spec.name, d.service)
 			}
 		}
+		for _, v := range spec.x.volumesFrom {
+			src, _, _ := strings.Cut(v, ":")
+			if _, ok := proj.Services[src]; !ok && !strings.HasPrefix(v, "container:") {
+				errs.add("service %q takes volumes from unknown service %q; use \"container:NAME\" for a container outside the project", spec.name, src)
+			}
+		}
+		for _, r := range spec.x.secrets {
+			if _, ok := proj.Secrets[r.source]; !ok {
+				errs.add("service %q uses undeclared secret %q; add Project.SecretFile or SecretEnv", spec.name, r.source)
+			}
+		}
+		for _, r := range spec.x.configs {
+			if _, ok := proj.Configs[r.source]; !ok {
+				errs.add("service %q uses undeclared config %q; add Project.ConfigFromFile or ConfigContent", spec.name, r.source)
+			}
+		}
+		for _, m := range spec.x.models {
+			if _, ok := proj.Models[m]; !ok {
+				errs.add("service %q uses undeclared model %q; add Project.Model", spec.name, m)
+			}
+		}
 	}
 	// A service with no explicit network joins the project default network.
 	for name, svc := range proj.Services {
-		if len(svc.Networks) == 0 {
+		if len(svc.Networks) == 0 && svc.NetworkMode == "" {
 			svc.Networks = map[string]*types.ServiceNetworkConfig{"default": nil}
 			proj.Services[name] = svc
 			if _, ok := proj.Networks["default"]; !ok {
@@ -218,6 +352,18 @@ func ProjectFromCompose(proj *types.Project) *Project {
 			p.volumes = map[string]types.VolumeConfig{}
 		}
 		p.volumes[name] = v
+	}
+	for name, sec := range proj.Secrets {
+		p.secret(name, sec)
+	}
+	for name, c := range proj.Configs {
+		p.config(name, c)
+	}
+	for name, m := range proj.Models {
+		if p.models == nil {
+			p.models = map[string]types.ModelConfig{}
+		}
+		p.models[name] = m
 	}
 	return p
 }

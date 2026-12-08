@@ -31,6 +31,9 @@ func (s *ContainerSpec) SwarmServiceSpec() (swarm.ServiceSpec, error) {
 	if len(s.dependsOn) > 0 {
 		errs.add("DependsOn is not supported by swarm services")
 	}
+	for _, name := range s.x.swarmUnsupported() {
+		errs.add("%s is not supported by swarm services", name)
+	}
 	if err := errs.join(s.owner()); err != nil {
 		return swarm.ServiceSpec{}, err
 	}
@@ -102,6 +105,7 @@ func (s *ContainerSpec) SwarmServiceSpec() (swarm.ServiceSpec, error) {
 			})
 		}
 	}
+	s.x.applySwarm(&spec)
 	return spec, nil
 }
 
@@ -175,6 +179,7 @@ func ContainerSpecFromSwarm(spec swarm.ServiceSpec) *ContainerSpec {
 			s.ports = append(s.ports, portSpec{host: uint16(p.PublishedPort), container: uint16(p.TargetPort), proto: Protocol(p.Protocol)})
 		}
 	}
+	s.x.readSwarm(spec)
 	return s
 }
 
