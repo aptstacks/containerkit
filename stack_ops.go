@@ -3,9 +3,12 @@ package containerkit
 import (
 	"context"
 	"fmt"
+	"maps"
+	"strings"
 
+	"github.com/compose-spec/compose-go/v2/types"
 	cerrdefs "github.com/containerd/errdefs"
-
+	cliopts "github.com/docker/cli/opts"
 	"github.com/docker/compose/v5/pkg/api"
 )
 
@@ -25,7 +28,6 @@ type (
 	StackWaitOptions    = api.WaitOptions
 	StackScaleOptions   = api.ScaleOptions
 	StackExportOptions  = api.ExportOptions
-	StackCommitOptions  = api.CommitOptions
 	StackWatchOptions   = api.WatchOptions
 	StackVizOptions     = api.VizOptions
 	StackPushOptions    = api.PushOptions
@@ -66,8 +68,17 @@ func (s *Stack) Remove(ctx context.Context, opts StackRemoveOptions) error {
 // Run runs a one-off container for opts.Service, like docker compose run,
 // and returns its exit code.
 func (s *Stack) Run(ctx context.Context, opts StackRunOptions) (int, error) {
-	opts.Project = s.project
-	code, err := s.client.compose.RunOneOffContainer(ctx, s.project, opts)
+	// The Compose SDK adds one-off labels to the service's label map in
+	// place; run on a copy so later operations don't inherit them.
+	proj, err := s.project.WithServicesTransform(func(_ string, svc types.ServiceConfig) (types.ServiceConfig, error) {
+		svc.CustomLabels = maps.Clone(svc.CustomLabels)
+		return svc, nil
+	})
+	if err != nil {
+		return 0, s.wrap("run", err)
+	}
+	opts.Project = proj
+	code, err := s.client.compose.RunOneOffContainer(ctx, proj, opts)
 	return code, s.wrap("run", err)
 }
 
@@ -102,6 +113,10 @@ func (s *Stack) Top(ctx context.Context, services ...string) ([]StackProcesses, 
 // published on.
 func (s *Stack) Port(ctx context.Context, service string, port uint16, opts StackPortOptions) (string, int, error) {
 	pubs, err := s.client.compose.Ports(ctx, s.project.Name, service, port, opts)
+	if err != nil && strings.HasPrefix(err.Error(), "no port ") {
+		// The Compose SDK reports an unpublished port as a plain string.
+		err = fmt.Errorf("%w: %w", err, cerrdefs.ErrNotFound)
+	}
 	if err != nil {
 		return "", 0, s.wrap("port", err)
 	}
@@ -148,9 +163,29 @@ func (s *Stack) Export(ctx context.Context, opts StackExportOptions) error {
 	return s.wrap("export", s.client.compose.Export(ctx, s.project.Name, opts))
 }
 
+// StackCommitOptions configures [Stack.Commit].
+type StackCommitOptions struct {
+	Service   string   // the service whose container is committed
+	Index     int      // which replica; 0 means the first
+	Reference string   // name:tag for the new image
+	Pause     bool     // pause the container while committing
+	Comment   string   // commit message
+	Author    string   // author, such as "Name <email>"
+	Changes   []string // Dockerfile instructions to apply, such as "ENV MODE=prod"
+}
+
 // Commit creates an image from a service container.
 func (s *Stack) Commit(ctx context.Context, opts StackCommitOptions) error {
-	return s.wrap("commit", s.client.compose.Commit(ctx, s.project.Name, opts))
+	changes := cliopts.NewListOpts(nil)
+	for _, c := range opts.Changes {
+		if err := changes.Set(c); err != nil {
+			return s.wrap("commit", err)
+		}
+	}
+	return s.wrap("commit", s.client.compose.Commit(ctx, s.project.Name, api.CommitOptions{
+		Service: opts.Service, Index: opts.Index, Reference: opts.Reference,
+		Pause: opts.Pause, Comment: opts.Comment, Author: opts.Author, Changes: changes,
+	}))
 }
 
 // Watch rebuilds and syncs services on file changes, as configured by each

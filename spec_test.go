@@ -100,7 +100,7 @@ func TestValidateCollects(t *testing.T) {
 	if err == nil {
 		t.Fatal("want error")
 	}
-	for _, want := range []string{"container port is 0", "invalid key", "MemoryLimit", "Image or Build is required"} {
+	for _, want := range []string{"container port is 0", "invalid key", "MemoryLimit", "Image, Build or Extends is required"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %q in %v", want, err)
 		}

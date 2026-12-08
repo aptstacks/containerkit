@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -35,11 +36,24 @@ type Stacks struct{ c *Client }
 func (c *Client) Stacks() *Stacks { return &Stacks{c: c} }
 
 // Bind binds a Go-built project to this client. It validates the project.
-func (g *Stacks) Bind(p *Project) (*Stack, error) {
+//
+// As with docker compose --profile, services that have profiles start only
+// when one of their profiles is given ("*" activates all), or when an
+// operation names them explicitly. Services without profiles always start.
+func (g *Stacks) Bind(p *Project, profiles ...string) (*Stack, error) {
 	c := g.c
 	proj, err := p.ComposeProject()
 	if err != nil {
 		return nil, err
+	}
+	// Compose reads env-sourced secrets, configs and build secrets from the
+	// project's environment, which the compose CLI fills from the process.
+	if len(proj.Environment) == 0 {
+		proj.Environment = types.NewMapping(os.Environ())
+	}
+	name := proj.Name
+	if proj, err = proj.WithProfiles(profiles); err != nil {
+		return nil, newError("apply profiles", fmt.Sprintf("project %q", name), err)
 	}
 	stampComposeLabels(proj)
 	return &Stack{client: c, project: proj}, nil
@@ -104,6 +118,9 @@ func (s *Stack) Project() *Project { return ProjectFromCompose(s.project) }
 // Engine with [Containers.Run] or to edit.
 func (s *Stack) ServiceSpec(service string) (*ContainerSpec, error) {
 	svc, ok := s.project.Services[service]
+	if !ok {
+		svc, ok = s.project.DisabledServices[service]
+	}
 	if !ok {
 		return nil, newError("service spec", fmt.Sprintf("project %q", s.project.Name), fmt.Errorf("service %q: %w", service, composeerr.ErrNotFound))
 	}
@@ -263,23 +280,34 @@ func (s *Stack) Logs(ctx context.Context, stdout, stderr io.Writer, opts StackLo
 	return s.wrap("logs", err)
 }
 
-// scoped narrows the project to services and their dependencies.
+// scoped narrows the project to services and their dependencies. Naming a
+// service whose profile is inactive enables it, as the compose CLI does.
 func (s *Stack) scoped(services []string) (*types.Project, error) {
 	if len(services) == 0 {
 		return s.project, nil
 	}
 	// compose-go reports an unknown name as an untyped error; type it here.
+	var enable []string
 	for _, name := range services {
 		if _, ok := s.project.Services[name]; ok {
 			continue
 		}
-		cause := composeerr.ErrNotFound
 		if _, ok := s.project.DisabledServices[name]; ok {
-			cause = composeerr.ErrDisabled
+			enable = append(enable, name)
+			continue
 		}
-		return nil, s.wrap("select services", fmt.Errorf("service %q: %w", name, cause))
+		return nil, s.wrap("select services", fmt.Errorf("service %q: %w", name, composeerr.ErrNotFound))
 	}
-	proj, err := s.project.WithSelectedServices(services)
+	base := s.project
+	if len(enable) > 0 {
+		var err error
+		if base, err = base.WithServicesEnabled(enable...); err != nil {
+			return nil, s.wrap("enable services", err)
+		}
+		// Re-enabled services lose the labels Compose uses to find them.
+		stampComposeLabels(base)
+	}
+	proj, err := base.WithSelectedServices(services)
 	if err != nil {
 		return nil, s.wrap("select services", err)
 	}
@@ -314,7 +342,12 @@ func (l *lineConsumer) write(w io.Writer, name, msg string) {
 // file. Compose finds a project's containers by them, so without them a
 // Go-built project could start but not stop or come down.
 func stampComposeLabels(proj *types.Project) {
-	for name, svc := range proj.Services {
+	stampServices(proj, proj.Services)
+	stampServices(proj, proj.DisabledServices)
+}
+
+func stampServices(proj *types.Project, services types.Services) {
+	for name, svc := range services {
 		if svc.CustomLabels == nil {
 			svc.CustomLabels = types.Labels{}
 		}
@@ -322,7 +355,7 @@ func stampComposeLabels(proj *types.Project) {
 		svc.CustomLabels[api.ServiceLabel] = name
 		svc.CustomLabels[api.OneoffLabel] = "False"
 		svc.CustomLabels[api.WorkingDirLabel] = proj.WorkingDir
-		proj.Services[name] = svc
+		services[name] = svc
 	}
 }
 

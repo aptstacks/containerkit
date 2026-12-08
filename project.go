@@ -1,7 +1,9 @@
 package containerkit
 
 import (
+	"context"
 	"fmt"
+	"github.com/compose-spec/compose-go/v2/loader"
 	"os"
 	"path/filepath"
 	"slices"
@@ -309,7 +311,38 @@ func (p *Project) ComposeProject() (*types.Project, error) {
 		return nil, err
 	}
 	resolveResourceNames(proj)
-	return proj, nil
+	return resolveExtends(proj)
+}
+
+// resolveExtends merges services that extend a service in another compose
+// file. compose-go only does that while loading files, so a project with
+// extends is rendered to YAML and loaded back the way the compose CLI
+// would load it.
+func resolveExtends(proj *types.Project) (*types.Project, error) {
+	extends := false
+	for _, svc := range proj.Services {
+		extends = extends || svc.Extends != nil
+	}
+	if !extends {
+		return proj, nil
+	}
+	yaml, err := proj.MarshalYAML()
+	if err != nil {
+		return nil, newError("resolve extends", fmt.Sprintf("project %q", proj.Name), err)
+	}
+	loaded, err := loader.LoadWithContext(context.Background(), types.ConfigDetails{
+		WorkingDir:  proj.WorkingDir,
+		ConfigFiles: []types.ConfigFile{{Filename: filepath.Join(proj.WorkingDir, "compose.yaml"), Content: yaml}},
+		Environment: types.NewMapping(os.Environ()),
+	}, func(o *loader.Options) {
+		o.SetProjectName(proj.Name, true)
+		o.Profiles = []string{"*"}
+	})
+	if err != nil {
+		return nil, newError("resolve extends", fmt.Sprintf("project %q", proj.Name), err)
+	}
+	loaded.Profiles = nil
+	return loaded, nil
 }
 
 // YAML renders the project as a compose file.

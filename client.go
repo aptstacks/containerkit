@@ -3,6 +3,7 @@ package containerkit
 import (
 	"context"
 	"fmt"
+	"github.com/docker/compose/v5/pkg/dryrun"
 	"io"
 
 	"github.com/docker/cli/cli/command"
@@ -99,7 +100,15 @@ func (d *Dialer) Connect() (*Client, error) {
 		engine.Close()
 		return nil, newError("connect", "compose", err)
 	}
-	if err := cli.Initialize(cliflags.NewClientOptions()); err != nil {
+	var initOpts []command.CLIOption
+	if d.dryRun {
+		// The Compose SDK's WithDryRun is undone when custom output streams
+		// are set, so wrap the Engine client in its dry-run client here.
+		initOpts = append(initOpts, command.WithInitializeClient(func(c *command.DockerCli) (client.APIClient, error) {
+			return dryrun.NewDryRunClient(engine, c)
+		}))
+	}
+	if err := cli.Initialize(cliflags.NewClientOptions(), initOpts...); err != nil {
 		engine.Close()
 		return nil, newError("connect", "compose", err)
 	}

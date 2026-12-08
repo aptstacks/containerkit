@@ -488,8 +488,8 @@ func (s *ContainerSpec) Build(b *ImageBuild) *ContainerSpec {
 // missing image. Errors wrap [ErrInvalidSpec].
 func (s *ContainerSpec) Validate() error {
 	errs := slices.Clone(s.errs)
-	if s.image == "" && s.build == nil {
-		errs.add("Image or Build is required")
+	if s.image == "" && s.build == nil && s.x.extendsService == "" {
+		errs.add("Image, Build or Extends is required")
 	}
 	if s.build != nil {
 		if err := s.build.Validate(); err != nil {
