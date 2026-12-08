@@ -211,7 +211,7 @@ Some settings only exist in one place. For example, `AutoRemove` is Engine-only,
 ## Going further
 
 - The full API, with every setting and operation, is on [pkg.go.dev](https://pkg.go.dev/github.com/aptstacks/containerkit).
-- [examples/shop](examples/shop/main.go) is a complete two-service stack with an image built from Go.
+- [examples/astronomyshop](examples/astronomyshop) runs the OpenTelemetry Astronomy Shop, about 25 services with traces, metrics and dashboards, written in Go. Its config files are embedded in the binary.
 - Option structs such as `ck.ContainerLogsOptions` are the Docker SDK's own types, so the SDK docs apply to them. The Compose ones are prefixed with `Stack`, as in `ck.StackUpOptions`.
 - If you need something containerkit doesn't wrap, `cli.Engine()` and `cli.Compose()` return the underlying SDK clients.
 
@@ -220,7 +220,7 @@ Some settings only exist in one place. For example, `AutoRemove` is Engine-only,
 ```bash
 go test ./...                  # unit tests, no Docker needed
 go test -tags e2e ./e2e/       # against a running Docker daemon
-go run ./examples/shop
+go run ./examples/astronomyshop # needs about 6 GB for Docker
 ```
 
 containerkit tracks Docker Engine API v1.57, compose-go v2.17 and Compose v5.7.
