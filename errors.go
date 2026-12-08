@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	composeerr "github.com/compose-spec/compose-go/v2/errdefs"
 	cerrdefs "github.com/containerd/errdefs"
@@ -74,6 +75,7 @@ const (
 	KindParsingFailed
 	KindNoResources
 	KindExitStatus
+	KindAPIVersion
 )
 
 var kindNames = [...]string{
@@ -83,7 +85,7 @@ var kindNames = [...]string{
 	"resource exhausted", "failed precondition", "aborted", "out of range",
 	"data loss", "internal", "redirect", "invalid project", "unsupported attribute",
 	"incompatible attribute", "disabled resource", "incompatible options",
-	"unsupported flag", "parsing failed", "no resources", "exit status",
+	"unsupported flag", "parsing failed", "no resources", "exit status", "api version",
 }
 
 func (k ErrorKind) String() string {
@@ -229,6 +231,13 @@ func IsExitStatusError(err error) bool {
 	return ok
 }
 
+// IsAPIVersionError reports a call the daemon's API version is too old for,
+// such as Images.Attestations on a daemon older than API 1.55. The Engine
+// client reports this as plain text, so it is matched by message.
+func IsAPIVersionError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "requires API version ")
+}
+
 // ExitStatus returns the exit code carried by a Compose run, exec or up
 // error.
 func ExitStatus(err error) (int, bool) {
@@ -271,6 +280,7 @@ var kindChecks = []struct {
 	{KindCanceled, IsCanceledError},
 	{KindDeadlineExceeded, IsDeadlineExceededError},
 	{KindExitStatus, IsExitStatusError},
+	{KindAPIVersion, IsAPIVersionError},
 	{KindIncompatibleOptions, IsIncompatibleOptionsError},
 	{KindInvalidProject, IsInvalidProjectError},
 	{KindUnsupportedAttribute, IsUnsupportedAttributeError},

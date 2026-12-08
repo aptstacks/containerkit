@@ -451,8 +451,19 @@ func TestImageOperations(t *testing.T) {
 	})
 
 	t.Run("attestations", func(t *testing.T) {
-		if _, err := img.Attestations(ctx, alpine); err != nil && !ck.IsNotImplementedError(err) && !ck.IsInvalidArgumentError(err) && !ck.IsNotFoundError(err) {
+		// Daemons older than API 1.55 can't serve attestations; that is a
+		// typed error, not an unknown one.
+		if _, err := img.Attestations(ctx, alpine); err != nil && !ck.IsAPIVersionError(err) && !ck.IsNotFoundError(err) {
 			t.Fatalf("attestations: unexpected error kind %v: %v", ck.KindOf(err), err)
+		}
+		old, err := ck.NewDialer().APIVersion("1.44").Connect()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer old.Close()
+		_, err = old.Images().Attestations(ctx, alpine)
+		if !ck.IsAPIVersionError(err) || ck.KindOf(err) != ck.KindAPIVersion {
+			t.Fatalf("attestations on API 1.44: want api version error, got %v (kind %v)", err, ck.KindOf(err))
 		}
 	})
 }
