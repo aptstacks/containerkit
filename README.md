@@ -1,148 +1,229 @@
 # containerkit
 
-One Go API over the Docker Engine SDK and the Docker Compose SDK.
+Run Docker containers and Compose stacks from Go, with one API.
 
-Describe a container once. The same `ContainerSpec` runs on the Engine, becomes a Compose service, or becomes a swarm service, and every SDK type maps back into a spec. Every setting is a method and every operation sits under a resource group on the client, so your editor's completion list shows what you can do next.
+Docker ships two Go SDKs: the Engine SDK for containers and images, and the Compose SDK for multi-service projects. They don't share types, so you end up describing the same container twice. containerkit puts both behind one client. You describe a container once, then run it on its own, put it in a Compose stack, or deploy it to a swarm.
 
 ```bash
 go get github.com/aptstacks/containerkit
 ```
 
-## A container that is also a service
+## Why containerkit
+
+**Describe a container once.** With the raw SDKs, a container for the Engine is a `container.Config` plus a `HostConfig` plus a `NetworkingConfig`, and the same container for Compose is a `types.ServiceConfig` with different field names and types. In containerkit both are one `ContainerSpec`. The same value runs as a container, a Compose service or a swarm service, and you can read a spec back from any of them.
+
+**Compose without YAML or shelling out.** Your stack is Go code. It is type-checked, you can build it with loops and functions, and `Up`, `Down`, `Logs` and the rest call the Compose SDK directly, not the `docker compose` binary.
+
+**Your editor shows you what's possible.** Every setting is a method on the spec and every operation is a method on a resource group. You don't hunt through nested structs, pointers and port maps, and you don't need to know which SDK package a type lives in.
+
+**Mistakes show up early.** A setting the target can't honor, such as Compose's `DependsOn` on a plain container, returns an error before anything reaches the daemon, instead of being dropped without a word.
+
+**Errors you can check.** Errors from the Engine, the Compose SDK and the compose file loader are all wrapped the same way, so `ck.IsNotFoundError(err)` works no matter which one failed.
+
+**Nothing is hidden.** It covers every Docker setting and operation, and the underlying SDK clients are one call away if you need them.
+
+## Quick start
+
+This program starts nginx, waits for you to press Enter, then removes it.
 
 ```go
-import ck "github.com/aptstacks/containerkit"
+package main
 
-cli, err := ck.Connect() // same daemon the docker CLI uses
-if err != nil {
-	return err
+import (
+	"context"
+	"fmt"
+	"log"
+
+	ck "github.com/aptstacks/containerkit"
+)
+
+func main() {
+	ctx := context.Background()
+
+	cli, err := ck.Connect() // the same daemon your docker CLI talks to
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer cli.Close()
+
+	web := ck.NewContainer("hello-web").
+		Image("nginx:alpine").
+		Port(8080, 80)
+
+	ctr, err := cli.Containers().Run(ctx, web) // pulls the image if needed
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer ctr.Remove(ctx, true)
+
+	fmt.Println("Open http://localhost:8080, then press Enter to stop.")
+	fmt.Scanln()
 }
-defer cli.Close()
+```
 
+## How it's organized
+
+There are two ideas to learn.
+
+**A `ContainerSpec` describes a container.** Create one with `ck.NewContainer(name)` and chain settings onto it: `.Image(...)`, `.Env(...)`, `.Port(...)`, `.Volume(...)`, and so on. Type a dot after a spec and your editor lists every setting Docker has.
+
+**The client groups operations by resource.** `cli.Containers()`, `cli.Images()`, `cli.Networks()`, `cli.Volumes()`, `cli.Stacks()`, `cli.Swarm()`, `cli.Plugins()` and `cli.System()` each hold the operations for that resource. To work with one existing container, use `cli.Container("name-or-id")`.
+
+## Guide
+
+### Run a container and read its output
+
+```go
+job := ck.NewContainer("hello").
+	Image("alpine:3.22").
+	Command("sh", "-c", "echo hello from $WHO").
+	Env("WHO", "containerkit")
+
+ctr, err := cli.Containers().Run(ctx, job)
+code, err := ctr.Wait(ctx) // blocks until it exits
+err = ctr.Logs(ctx, os.Stdout, os.Stderr, ck.ContainerLogsOptions{ShowStdout: true, ShowStderr: true})
+```
+
+### Run a command inside a running container
+
+```go
+res, err := cli.Container("hello-web").Exec(ctx, "nginx", "-v")
+fmt.Println(res.ExitCode, res.Stdout, res.Stderr)
+```
+
+### Open an interactive shell
+
+`Shell` behaves like `docker exec -it`. Your terminal goes into raw mode, window resizes are passed through, and you get the exit code back when the shell ends.
+
+```go
+code, err := cli.Container("hello-web").Shell(ctx, os.Stdin, os.Stdout, "/bin/sh")
+```
+
+`AttachTerminal` behaves like `docker attach`, for a container created with `.TTY().StdinOpen()`.
+
+### Run several services with Compose
+
+Put specs into a `Project` and bring it up as a stack. It's the same as writing a `compose.yaml` and running `docker compose up`, but in Go.
+
+```go
 web := ck.NewContainer("web").
 	Image("nginx:alpine").
 	Port(8080, 80).
-	Env("MODE", "prod").
-	Bind("./site", "/usr/share/nginx/html", true).
-	Restart(ck.RestartUnlessStopped)
+	DependsOnHealthy("db")
 
-// On the Engine.
-ctr, err := cli.Containers().Run(ctx, web)
+db := ck.NewContainer("db").
+	Image("postgres:17-alpine").
+	Env("POSTGRES_PASSWORD", "example").
+	Volume("pgdata", "/var/lib/postgresql/data").
+	Healthcheck(ck.HealthCheck{Shell: "pg_isready -U postgres"})
 
-// The same spec in a Compose project.
-proj := ck.NewProject("shop").
-	Service(web.DependsOnHealthy("db")).
-	Service(ck.NewContainer("db").
-		Image("postgres:17-alpine").
-		Env("POSTGRES_PASSWORD", "example").
-		Volume("pgdata", "/var/lib/postgresql/data").
-		Healthcheck(ck.HealthCheck{Shell: "pg_isready -U postgres"}))
-
-yaml, err := proj.YAML() // a compose file, no daemon needed
+proj := ck.NewProject("shop").Service(web).Service(db)
 
 stack, err := cli.Stacks().Bind(proj)
 err = stack.Up(ctx, ck.StackUpOptions{Wait: true})
-
-// A Compose service is an Engine container too.
-db, err := stack.Container(ctx, "db")
-res, err := db.Exec(ctx, "psql", "-U", "postgres", "-c", "select 1")
+defer stack.Down(ctx, ck.StackDownOptions{RemoveVolumes: true})
 ```
 
-## Mapping between Engine, Compose and swarm
+Each service is still a container, so everything above works on it:
 
-| From | To | Call |
-| --- | --- | --- |
-| `ContainerSpec` | Engine create options | `spec.EngineConfig()` |
-| `ContainerSpec` | compose-go `ServiceConfig` | `spec.ServiceConfig(dir)` |
-| `ContainerSpec` | swarm `ServiceSpec` | `spec.SwarmServiceSpec()` |
-| Engine config | `ContainerSpec` | `ck.ContainerSpecFromEngine(...)` |
-| compose-go service | `ContainerSpec` | `ck.ContainerSpecFromService(svc)` |
-| swarm service | `ContainerSpec` | `ck.ContainerSpecFromSwarm(spec)` |
-| running container | `ContainerSpec` | `cli.Container(id).Spec(ctx)` |
-| loaded compose file | `ContainerSpec` | `stack.ServiceSpec("api")` |
-| compose-go project | `Project` | `ck.ProjectFromCompose(p)` |
+```go
+pg, err := stack.Container(ctx, "db")
+res, err := pg.Exec(ctx, "psql", "-U", "postgres", "-c", "select 1")
+```
 
-Settings that only exist in one runtime say so in their doc. `AutoRemove` is Engine only, and `DependsOn`, `Replicas`, `Profiles` and `Build` are Compose only. The runtime that can't honor a setting returns an error rather than silently dropping it.
+To get the project as a compose file, call `proj.WriteYAML("compose.yaml")`. That doesn't need Docker running.
 
-## Every setting
+### Use an existing compose file
 
-`ContainerSpec` covers the Engine's Config and HostConfig and compose-go's service: image, command, env, labels, ports, binds, volumes, tmpfs (with options), networks and network modes, restart, healthcheck, memory, swap, reservations, CPU limits, shares, quota and sets, pids, OOM settings, blkio weights and throttles, ulimits, sysctls, devices, device cgroup rules, GPUs and device requests, security and storage options, capabilities, DNS, extra hosts, log driver, shm size, ipc, pid, uts, userns and cgroup namespaces, runtime, isolation, annotations, umask, links and more.
+```go
+stack, err := cli.Stacks().Load(ctx, ck.LoadOptions{Files: []string{"compose.yaml"}})
+err = stack.Up(ctx, ck.StackUpOptions{})
+err = stack.Logs(ctx, os.Stdout, os.Stderr, ck.StackLogOptions{Follow: true})
+```
 
-Compose-only settings are on the same spec: `DependsOn*`, `Replicas`, `Scale`, `Profiles`, `Build`, `ContainerName`, `EnvFile`, `LabelFile`, `UseSecret`, `UseConfig`, `UseModel`, `PullPolicy`, `PostStart`, `PreStop`, `Watch`, `Extends`, `Reserve`, `PlacementConstraint` and `DeployGlobal`. `Project` declares the matching `SecretFile`, `SecretEnv`, `ConfigFromFile`, `ConfigContent`, `Model`, volumes and networks. `ImageBuild` adds `BuildSecret`, `SSH`, `CacheFrom`, `CacheTo`, `AdditionalContext`, `Entitlement`, `Provenance` and `SBOM` for BuildKit builds.
+### Build an image
 
-## Dockerfiles and builds
+Write the Dockerfile in Go, or use one on disk with `.DockerfilePath("Dockerfile")`.
 
 ```go
 df := ck.NewDockerfile().
 	FromStage("golang:1.26", "build").
 	Workdir("/src").
 	Copy(".", ".").
-	RunWithMount("type=cache,target=/root/.cache/go-build", "go build -o /out/app .").
+	Run("go build -o /out/app .").
 	From("gcr.io/distroless/static").
 	CopyFromStage("build", "/out/app", "/app").
 	Entrypoint("/app")
 
-build := ck.NewImageBuild("./app").Dockerfile(df).Tag("shop/app:dev")
-
-err := cli.Images().Build(ctx, build, os.Stdout)        // on the Engine
-svc := ck.NewContainer("app").Image("shop/app:dev").Build(build) // or by Compose on Up
+build := ck.NewImageBuild("./app").Dockerfile(df).Tag("myapp:dev")
+err := cli.Images().Build(ctx, build, os.Stdout)
 ```
 
-`ParseDockerfile` and `ReadDockerfile` wrap existing files. `Raw` writes any instruction the builder doesn't cover.
+To have Compose build it during `Up` instead, attach the build to a service: `ck.NewContainer("app").Image("myapp:dev").Build(build)`.
 
-## Everything else
+### Handle errors
 
-| Group | What's in it |
-| --- | --- |
-| `cli.Containers()` | `Run`, `Create`, `List`, `Prune` |
-| `cli.Container(id)` | `Start`, `Stop`, `Restart`, `Kill`, `Pause`, `Remove`, `Wait`, `Logs`, `Exec`, `CreateExec`, `Attach`, `Inspect`, `Spec`, `Stats`, `Top`, `Update`, `Rename`, `Resize`, `Diff`, `Export`, `Commit`, `CopyFrom`, `CopyTo`, `StatPath`, checkpoints, `Shell`, `ShellWith`, `OpenTerminal`, `AttachTerminal` |
-| `cli.Images()` | `Pull`, `Push`, `Build`, `Tag`, `Inspect`, `InspectRemote`, `Exists`, `List`, `History`, `Attestations`, `Save`, `Load`, `Import`, `Search`, `Remove`, `Prune`, `PruneBuildCache`, `CancelBuild` |
-| `cli.Networks()` | `Create`, `Ensure`, `Inspect`, `List`, `Connect`, `Disconnect`, `Remove`, `Prune` |
-| `cli.Volumes()` | `Create`, `Inspect`, `List`, `Update`, `Remove`, `Prune` |
-| `cli.Stacks()` | `Bind` a Go project, `Load` compose files, `List`, `Generate` from containers |
-| `*Stack` | `Up`, `Down`, `Create`, `Start`, `Stop`, `Restart`, `Kill`, `Pause`, `Unpause`, `Remove`, `Ps`, `Logs`, `Run`, `Exec`, `Attach`, `Copy`, `Top`, `Port`, `Images`, `Volumes`, `Events`, `Wait`, `Scale`, `Pull`, `Push`, `Build`, `Export`, `Commit`, `Watch`, `Viz`, `Publish`, `Container`, `Shell`, `ServiceSpec`, `YAML` |
-| `cli.Swarm()` | `Init`, `Join`, `Leave`, `Inspect`, `Update`, `UnlockKey`, `Unlock`, plus `Nodes()`, `Services()`, `Tasks()`, `Secrets()`, `Configs()` |
-| `cli.Plugins()` | `Install`, `Create`, `Inspect`, `List`, `Enable`, `Disable`, `Upgrade`, `Push`, `Set`, `Remove` |
-| `cli.System()` | `Info`, `Version`, `DiskUsage`, `Events`, `Login` |
-
-Operation options are plain structs. Most are the SDK's own types re-exported under their SDK names (`ck.ContainerLogsOptions`, `ck.ImagePullOptions`, ...), and the Compose ones carry a `Stack` prefix (`ck.StackUpOptions`, `ck.StackRunOptions`, ...). You never import the moby or Compose packages, and `cli.Engine()` and `cli.Compose()` hand you the raw SDK clients when you need them.
-
-## Interactive terminals
-
-`Shell` is `docker exec -it`: it puts your terminal in raw mode, forwards window resizes and returns the exit code. `AttachTerminal` is `docker attach` for a container started with `TTY()` and `StdinOpen()`.
-
-```go
-code, err := cli.Container("web").Shell(ctx, os.Stdin, os.Stdout, "/bin/sh")
-code, err = stack.Shell(ctx, "web", os.Stdin, os.Stdout) // docker compose exec
-```
-
-`OpenTerminal` returns the unstarted `*TerminalSession` and its `*Exec` when you want to drive it yourself. Pipes work in place of a terminal, without raw mode or resizing.
-
-## Errors
-
-Every operation returns a `*ck.Error` that records the operation, the resource, and a `Kind`, and unwraps to the original SDK error. The checks accept any error, wrapped or straight from an SDK:
+You can check any error by what went wrong, whether it came from the Engine, Compose, or containerkit itself.
 
 ```go
 _, err := cli.Container("api").Inspect(ctx)
 switch {
 case ck.IsNotFoundError(err):
+	// no such container
 case ck.IsConnectionFailedError(err):
-case ck.IsInvalidSpecError(err): // caught before contacting the daemon
+	// Docker isn't running
 }
-if code, ok := ck.ExitStatus(err); ok { ... } // compose run/exec/up exit code
 ```
 
-The checks cover the Engine's errdefs classes (`IsNotFoundError`, `IsConflictError`, `IsAlreadyExistsError`, `IsInvalidArgumentError`, `IsUnauthorizedError`, `IsPermissionDeniedError`, `IsUnavailableError`, `IsNotImplementedError`, `IsNotModifiedError`, `IsResourceExhaustedError`, `IsFailedPreconditionError`, `IsAbortedError`, `IsOutOfRangeError`, `IsDataLossError`, `IsInternalError`, `IsUnknownError`), the client's own errors (`IsConnectionFailedError`, `IsRedirectError`), context errors (`IsCanceledError`, `IsDeadlineExceededError`), the compose-go loader errors (`IsInvalidProjectError`, `IsUnsupportedAttributeError`, `IsIncompatibleAttributeError`, `IsDisabledResourceError`, `IsComposeNotFoundError`), the Compose SDK's errors (`IsIncompatibleOptionsError`, `IsUnsupportedFlagError`, `IsParsingFailedError`, `IsNoResourcesError`, `IsExitStatusError`), and this package's `IsInvalidSpecError`.
+There's a check for every kind of failure the SDKs report, such as `IsConflictError`, `IsUnauthorizedError` and `IsInvalidSpecError`. They're all named `IsXxxError`, so typing `ck.Is` lists them.
 
-## Tests
+### Connect to another daemon
+
+`ck.Connect()` reads `DOCKER_HOST` and the other `DOCKER_*` variables, as the docker CLI does. To set them in code:
+
+```go
+cli, err := ck.NewDialer().
+	Host("tcp://build-box:2376").
+	TLS("ca.pem", "cert.pem", "key.pem").
+	Connect()
+```
+
+## Moving between Engine, Compose and swarm
+
+A spec converts to each SDK's own type, and each SDK's type converts back to a spec. So a container you're already running can become a Compose service, and a service from a compose file can run as a plain container.
+
+```go
+spec, err := cli.Container("legacy-app").Spec(ctx) // read a running container
+proj := ck.NewProject("migrated").Service(spec)   // now it's a Compose service
+```
+
+| To get | Call |
+| --- | --- |
+| Engine create options | `spec.EngineConfig()` |
+| A Compose service | `spec.ServiceConfig(dir)` |
+| A swarm service | `spec.SwarmServiceSpec()` |
+| A spec from a running container | `cli.Container(id).Spec(ctx)` |
+| A spec from a loaded compose file | `stack.ServiceSpec("api")` |
+| A spec from SDK types | `ck.ContainerSpecFromEngine`, `ck.ContainerSpecFromService`, `ck.ContainerSpecFromSwarm` |
+
+Some settings only exist in one place. For example, `AutoRemove` is Engine-only, and `DependsOn` and `Replicas` are Compose-only. Each setting's doc comment says where it applies. If you use one in the wrong place, you get an error instead of having it silently dropped.
+
+## Going further
+
+- The full API, with every setting and operation, is on [pkg.go.dev](https://pkg.go.dev/github.com/aptstacks/containerkit).
+- [examples/shop](examples/shop/main.go) is a complete two-service stack with an image built from Go.
+- Option structs such as `ck.ContainerLogsOptions` are the Docker SDK's own types, so the SDK docs apply to them. The Compose ones are prefixed with `Stack`, as in `ck.StackUpOptions`.
+- If you need something containerkit doesn't wrap, `cli.Engine()` and `cli.Compose()` return the underlying SDK clients.
+
+## Development
 
 ```bash
-go test ./...                     # no daemon needed
-go test -tags e2e ./e2e/          # against a live daemon
-go run ./examples/shop            # a two-service stack with a Go-built image
+go test ./...                  # unit tests, no Docker needed
+go test -tags e2e ./e2e/       # against a running Docker daemon
+go run ./examples/shop
 ```
 
-Pinned to the Moby API v1.57 / client v0.6, compose-go v2.17, and Compose v5.7.
+containerkit tracks Docker Engine API v1.57, compose-go v2.17 and Compose v5.7.
 
 ## License
 
