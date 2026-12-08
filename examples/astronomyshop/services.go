@@ -45,13 +45,20 @@ func grpcProbe(p, retries int) ck.HealthCheck {
 	return h
 }
 
+// readOnlyConfig mounts one of the embedded config files read-only. The
+// shared SELinux label (":z") lets containers read it on hosts that enforce
+// SELinux, such as Fedora and RHEL. Other hosts ignore it.
+func readOnlyConfig(hostPath, target string) *ck.BindMount {
+	return ck.NewBindMount(hostPath, target).ReadOnly().Relabel(ck.RelabelShared)
+}
+
 // Storage and plumbing.
 
 func astronomyDB(cfg func(string) string) *ck.ContainerSpec {
 	return service("astronomy-db", postgresImage).
 		Env("POSTGRES_PASSWORD", postgresPass).
 		Command("postgres", "-c", "shared_preload_libraries=pg_stat_statements").
-		Bind(cfg("postgresql/init.sql"), "/docker-entrypoint-initdb.d/init.sql", true).
+		BindMount(readOnlyConfig(cfg("postgresql/init.sql"), "/docker-entrypoint-initdb.d/init.sql")).
 		Healthcheck(shellProbe(30, 20, "pg_isready -U astronomy_user -d astronomy_db"))
 }
 
@@ -88,12 +95,12 @@ func otelCollector(cfg func(string) string, observability bool) *ck.ContainerSpe
 			"AD_PROMETHEUS_PORT":           port(adPrometheusPort),
 			"GOMEMLIMIT":                   "160MiB",
 		}).
-		Bind(cfg("otel-collector/otelcol-config.yml"), "/etc/otelcol-config.yml", true).
-		Bind(cfg("otel-collector/otelcol-config-extras.yml"), "/etc/otelcol-config-extras.yml", true).
+		BindMount(readOnlyConfig(cfg("otel-collector/otelcol-config.yml"), "/etc/otelcol-config.yml")).
+		BindMount(readOnlyConfig(cfg("otel-collector/otelcol-config-extras.yml"), "/etc/otelcol-config-extras.yml")).
 		Expose(collectorGRPCPort).
 		Expose(collectorHTTPPort)
 	if observability {
-		s.Bind(cfg("otel-collector/otelcol-config-observability.yml"), "/etc/otelcol-config-observability.yml", true)
+		s.BindMount(readOnlyConfig(cfg("otel-collector/otelcol-config-observability.yml"), "/etc/otelcol-config-observability.yml"))
 	}
 	return s
 }
@@ -104,7 +111,7 @@ func flagd(cfg func(string) string) *ck.ContainerSpec {
 		EnvMap(telemetry("flagd", "low", otlpHTTP)).
 		Env("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf").
 		Env("GOMEMLIMIT", "60MiB").
-		Bind(cfg("flagd"), "/etc/flagd", true).
+		BindMount(readOnlyConfig(cfg("flagd"), "/etc/flagd")).
 		Expose(flagdPort).
 		Expose(flagdOFREPPort)
 }
@@ -116,7 +123,7 @@ func flagdUI(cfg func(string) string) *ck.ContainerSpec {
 		Env("FLAGD_UI_PORT", port(flagdUIPort)).
 		Env("SECRET_KEY_BASE", secretKeyUI).
 		Env("PHX_HOST", "localhost").
-		Bind(cfg("flagd"), "/app/data", false).
+		BindMount(ck.NewBindMount(cfg("flagd"), "/app/data").Relabel(ck.RelabelShared)).
 		Expose(flagdUIPort).
 		Healthcheck(shellProbe(10, 20, fmt.Sprintf("bash -c 'echo > /dev/tcp/127.0.0.1/%d'", flagdUIPort))).
 		DependsOn("otel-collector", "flagd")
@@ -227,7 +234,7 @@ func productCatalog(cfg func(string) string) *ck.ContainerSpec {
 			"OTEL_SEMCONV_STABILITY_OPT_IN": "database",
 			"DB_CONNECTION_STRING":          "postgres://astronomy_user:" + astronomyPW + "@astronomy-db/astronomy_db?sslmode=disable",
 		}).
-		Bind(cfg("product-catalog/otel-config.yml"), "/otel-config.yml", true).
+		BindMount(readOnlyConfig(cfg("product-catalog/otel-config.yml"), "/otel-config.yml")).
 		Expose(productCatalogPort).
 		Healthcheck(grpcProbe(productCatalogPort, 36)).
 		DependsOn("otel-collector", "flagd").
@@ -438,8 +445,8 @@ func jaeger(cfg func(string) string) *ck.ContainerSpec {
 			"OTEL_COLLECTOR_PORT_HTTP": port(collectorHTTPPort),
 			"MEMORY_MAX_TRACES":        "25000",
 		}).
-		Bind(cfg("jaeger/config.yml"), "/etc/jaeger/config.yml", true).
-		Bind(cfg("jaeger/ui-config.json"), "/etc/jaeger/ui-config.json", true).
+		BindMount(readOnlyConfig(cfg("jaeger/config.yml"), "/etc/jaeger/config.yml")).
+		BindMount(readOnlyConfig(cfg("jaeger/ui-config.json"), "/etc/jaeger/ui-config.json")).
 		Port(jaegerUIPort, jaegerUIPort)
 }
 
@@ -456,14 +463,14 @@ func prometheus(cfg func(string) string) *ck.ContainerSpec {
 			"--web.enable-otlp-receiver",
 			"--enable-feature=exemplar-storage",
 		).
-		Bind(cfg("prometheus/prometheus-config.yaml"), "/etc/prometheus/prometheus-config.yaml", true).
+		BindMount(readOnlyConfig(cfg("prometheus/prometheus-config.yaml"), "/etc/prometheus/prometheus-config.yaml")).
 		Port(prometheusPort, prometheusPort)
 }
 
 func grafana(cfg func(string) string) *ck.ContainerSpec {
 	return service("grafana", grafanaImage).
-		Bind(cfg("grafana/grafana.ini"), "/etc/grafana/grafana.ini", true).
-		Bind(cfg("grafana/provisioning"), "/etc/grafana/provisioning", true).
+		BindMount(readOnlyConfig(cfg("grafana/grafana.ini"), "/etc/grafana/grafana.ini")).
+		BindMount(readOnlyConfig(cfg("grafana/provisioning"), "/etc/grafana/provisioning")).
 		Port(grafanaPort, grafanaPort).
 		DependsOn("prometheus", "jaeger")
 }
