@@ -240,12 +240,7 @@ go test -tags e2e ./e2e/       # against a running Docker daemon
 go run ./examples/astronomyshop
 ```
 
-The live tests start their own Docker-in-Docker daemons for swarm and plugin tests, so your daemon never joins a swarm. CI runs the unit and live tests together and fails if coverage of the library drops below 85%:
-
-```bash
-go test -tags e2e -coverpkg=github.com/aptstacks/containerkit -coverprofile=coverage.out . ./e2e/
-go tool cover -func=coverage.out | tail -1
-```
+The live tests start their own Docker-in-Docker daemons for swarm and plugin tests, so your daemon never joins a swarm. Before pushing, run `make cover`. It runs the unit and live tests together and fails if coverage of the library is below 85%.
 
 containerkit tracks Docker Engine API v1.57, compose-go v2.17 and Compose v5.7.
 
